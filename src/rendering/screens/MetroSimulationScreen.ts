@@ -17,6 +17,7 @@ import { Footer } from "@rendering/components/Footer";
 import { formatMoney } from "@core/game/simulation/Economics";
 import { GameController } from "@core/game/GameController";
 import { Panel } from "@rendering/components/Panel";
+import { IconButton } from "@rendering/components/IconButton";
 import { isMobile, pageMargin, UI } from "@rendering/ui/theme";
 
 type SimulationSpeed = "1x" | "2x" | "4x";
@@ -30,7 +31,7 @@ export class MetroSimulationScreen extends Container {
   private clockLabel: Label;
 
   private stopButton: FlatButton;
-  private pauseToggleButton: FlatButton;
+  private pauseToggleButton: IconButton;
   private speed1xButton: FlatButton;
   private speed2xButton: FlatButton;
   private speed4xButton: FlatButton;
@@ -114,11 +115,11 @@ export class MetroSimulationScreen extends Container {
     this.addChild(this.stopButton);
 
     // Pause/Resume simulation button
-    this.pauseToggleButton = new FlatButton({
-      text: "⏸",
+    this.pauseToggleButton = new IconButton({
+      icon: "pause",
+      label: "Pause simulation",
       width: 60,
       height: 44,
-      fontSize: 24,
       backgroundColor: 0xf39c12,
     });
     this.pauseToggleButton.onPress.connect(() => this.togglePause());
@@ -275,10 +276,10 @@ export class MetroSimulationScreen extends Container {
 
     if (this.isPaused) {
       engine().audio.updateMetroHum(0, 0);
-      this.pauseToggleButton.text = "▶";
+      this.pauseToggleButton.setIcon("play", "Resume simulation");
       (this.pauseToggleButton.defaultView as Graphics).tint = 0x27ae60; // Green for Resume
     } else {
-      this.pauseToggleButton.text = "⏸";
+      this.pauseToggleButton.setIcon("pause", "Pause simulation");
       (this.pauseToggleButton.defaultView as Graphics).tint = 0xf39c12; // Orange for Pause
     }
   }
@@ -310,7 +311,7 @@ export class MetroSimulationScreen extends Container {
     if (!this.controller) return;
     this.isRunning = true;
     this.isPaused = false;
-    this.pauseToggleButton.text = "⏸";
+    this.pauseToggleButton.setIcon("pause", "Pause simulation");
     (this.pauseToggleButton.defaultView as Graphics).tint = 0xf39c12;
 
     this.controller.initializeSimulation();
@@ -403,47 +404,69 @@ export class MetroSimulationScreen extends Container {
    */
   public resize(width: number, height: number): void {
     const mobile = isMobile(width);
+    const stacked = width < 1100;
     const margin = pageMargin(width);
+    const panelWidth = width - margin * 2;
+    const headerHeight = mobile ? 68 : 74;
+    const controlsY = margin + headerHeight + 12;
+    const controlsHeight = stacked ? 116 : 76;
+
     this.backdrop.clear();
     this.backdrop.rect(0, 0, width, height);
     this.backdrop.fill({ color: UI.background });
     this.headerPanel.position.set(margin, margin);
-    this.headerPanel.setSize(width - margin * 2, mobile ? 68 : 70);
-    this.controlsPanel.position.set(margin, mobile ? 90 : 96);
-    this.controlsPanel.setSize(width - margin * 2, mobile ? 110 : 72);
+    this.headerPanel.setSize(panelWidth, headerHeight);
+    this.controlsPanel.position.set(margin, controlsY);
+    this.controlsPanel.setSize(panelWidth, controlsHeight);
 
     this.titleLabel.anchor.set(0, 0.5);
-    this.titleLabel.position.set(margin + 14, margin + (mobile ? 19 : 25));
+    this.titleLabel.position.set(margin + 14, margin + 34);
     this.moneyLabel.anchor.set(1, 0.5);
     this.moneyLabel.position.set(
       width - margin - (mobile ? 14 : 160),
-      margin + (mobile ? 19 : 25),
+      margin + 34,
     );
     this.clockLabel.visible = !mobile;
     this.clockLabel.anchor.set(1, 0.5);
-    this.clockLabel.position.set(width - margin - 130, margin + 52);
-    this.shareButton.position.set(
-      mobile ? margin + 55 : width - margin - 47,
-      mobile ? 112 : margin + 35,
-    );
+    this.clockLabel.position.set(width - margin - 14, margin + 54);
 
-    if (mobile) {
-      this.stopButton.position.set(margin + 78, 112);
+    if (stacked) {
       this.stopButton.width = 144;
-      this.shareButton.position.set(width - margin - 51, 112);
-      this.pauseToggleButton.position.set(margin + 38, 170);
-      this.speed1xButton.position.set(margin + 108, 170);
-      this.speed2xButton.position.set(margin + 176, 170);
-      this.speed4xButton.position.set(margin + 244, 170);
+      this.stopButton.position.set(
+        margin + 12 + this.stopButton.width / 2,
+        controlsY + 30,
+      );
+      this.shareButton.position.set(
+        width - margin - 12 - this.shareButton.width / 2,
+        controlsY + 30,
+      );
+
+      const playbackButtons = [
+        this.pauseToggleButton,
+        this.speed1xButton,
+        this.speed2xButton,
+        this.speed4xButton,
+      ];
+      const playbackGap = mobile ? 10 : 14;
+      const playbackWidth =
+        playbackButtons.reduce((total, button) => total + button.width, 0) +
+        playbackGap * (playbackButtons.length - 1);
+      let playbackX = width / 2 - playbackWidth / 2;
+      for (const button of playbackButtons) {
+        button.position.set(playbackX + button.width / 2, controlsY + 88);
+        playbackX += button.width + playbackGap;
+      }
     } else {
-      this.stopButton.position.set(margin + 84, 132);
-      this.pauseToggleButton.position.set(width - margin - 306, 132);
-      this.speed1xButton.position.set(width - margin - 234, 132);
-      this.speed2xButton.position.set(width - margin - 164, 132);
-      this.speed4xButton.position.set(width - margin - 94, 132);
+      this.stopButton.width = 150;
+      this.stopButton.position.set(margin + 84, controlsY + 38);
+      this.shareButton.position.set(margin + 216, controlsY + 38);
+      this.pauseToggleButton.position.set(width - margin - 300, controlsY + 38);
+      this.speed1xButton.position.set(width - margin - 228, controlsY + 38);
+      this.speed2xButton.position.set(width - margin - 158, controlsY + 38);
+      this.speed4xButton.position.set(width - margin - 88, controlsY + 38);
     }
 
-    const mapStartY = mobile ? 218 : 184;
+    const mapStartY = controlsY + controlsHeight + 12;
     const mapBottomMargin = 28;
     const availableWidth = width - margin * 2;
     const availableHeight = height - mapStartY - mapBottomMargin;

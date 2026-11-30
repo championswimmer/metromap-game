@@ -4,6 +4,7 @@ import { Container, Graphics } from "pixi.js";
 import { engine } from "@app/getEngine";
 import { GameController } from "@core/game/GameController";
 import { MapGenerator } from "@core/game/MapGenerator";
+import { IconButton } from "@rendering/components/IconButton";
 import type { MapGrid } from "@core/game/models/MapGrid";
 import { FlatButton } from "@rendering/components/FlatButton";
 import { Footer } from "@rendering/components/Footer";
@@ -58,7 +59,13 @@ export class MapPickerScreen extends Container {
   private readonly increment = this.button("+", 44, UI.surfaceRaised, 22);
   private readonly random = this.button("Shuffle", 92, UI.violet, 15);
   private readonly generate = this.button("Generate", 106, UI.primaryDark, 15);
-  private readonly settings = this.button("⚙", 46, UI.surfaceRaised, 22);
+  private readonly settings = new IconButton({
+    icon: "settings",
+    label: "Open settings",
+    width: 46,
+    height: 46,
+    backgroundColor: UI.surfaceRaised,
+  });
   private readonly start = this.button("Start building", 190, UI.success, 18);
   private readonly modeButtons = {
     DEFAULT: this.button("City", 76, 0x52647c, 13),

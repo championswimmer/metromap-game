@@ -27,7 +27,7 @@ export const STATION_RADIUS = TILE_SIZE * 0.5;
 export const STATION_COLOR = 0xffffff;
 export const STATION_BORDER_COLOR = 0x000000;
 export const STATION_BORDER_WIDTH = 2;
-export const LINE_WIDTH = 4.5;
+export const LINE_WIDTH = 5.5;
 export const LINE_OFFSET = 4; // Offset for parallel lines
 export const TRAIN_HEIGHT = 8;
 export const MAX_PASSENGER_DOTS_PER_STATION = 24;
@@ -84,7 +84,6 @@ export class PixiMetroRenderer extends Container {
     // Interactive layer on top for station clicks
     this.stationHitAreasLayer = new Container();
     this.addChild(this.stationHitAreasLayer);
-    this.linesLayer.cacheAsTexture({ resolution: 2, antialias: true });
   }
 
   /**
@@ -332,7 +331,6 @@ export class PixiMetroRenderer extends Container {
     if (tempLine) {
       this.drawLine(tempLine, stations, lines.length, segmentMap, true);
     }
-    this.linesLayer.updateCacheTexture();
   }
 
   /**
@@ -619,7 +617,7 @@ export class PixiMetroRenderer extends Container {
     this.linesLayer.stroke({
       width: LINE_WIDTH + 2.5,
       color: 0x17272a,
-      alpha: isTemp ? 0.22 : 0.56,
+      alpha: isTemp ? 0.24 : 0.72,
     });
     this.traceSegments(segments, segmentOffsets, cornerRadius, tightness);
     this.linesLayer.stroke({

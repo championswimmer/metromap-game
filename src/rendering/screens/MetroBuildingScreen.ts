@@ -22,7 +22,8 @@ import { Footer } from "@rendering/components/Footer";
 import { formatMoney } from "@core/game/simulation/Economics";
 import { GameController } from "@core/game/GameController";
 import { Panel } from "@rendering/components/Panel";
-import { isCompact, isMobile, pageMargin, UI } from "@rendering/ui/theme";
+import { IconButton } from "@rendering/components/IconButton";
+import { isMobile, pageMargin, UI } from "@rendering/ui/theme";
 
 type StationMode = "NONE" | "ADDING" | "REMOVING";
 type LineMode = "NONE" | "BUILDING";
@@ -518,14 +519,14 @@ export class MetroBuildingScreen extends Container {
       if (mode === "ADDING") {
         this.addStationButton.alpha = 1.0;
         this.removeStationButton.alpha = 0.8;
-        this.addStationButton.textView = "✓ Adding...";
+        this.addStationButton.textView = "Adding...";
         this.removeStationButton.textView = "- Station";
         this.instructionLabel.text = "Click on grid vertices to place stations";
       } else {
         this.addStationButton.alpha = 0.8;
         this.removeStationButton.alpha = 1.0;
         this.addStationButton.textView = "+ Station";
-        this.removeStationButton.textView = "✓ Removing...";
+        this.removeStationButton.textView = "Removing...";
         this.instructionLabel.text =
           "Click on existing stations to remove them";
       }
@@ -776,11 +777,11 @@ export class MetroBuildingScreen extends Container {
       itemContainer.addChild(countLabel);
 
       // Delete button
-      const deleteButton = new FlatButton({
-        text: "🗑️",
+      const deleteButton = new IconButton({
+        icon: "delete",
+        label: `Delete ${line.color} line`,
         width: 40,
         height: 42,
-        fontSize: 18,
         backgroundColor: 0x555555,
       });
       deleteButton.x = panelWidth - 130;
@@ -904,67 +905,89 @@ export class MetroBuildingScreen extends Container {
   /** Resize the screen */
   public resize(width: number, height: number) {
     this.viewportWidth = width;
-    const compact = isCompact(width);
     const mobile = isMobile(width);
+    const stacked = width < 1100;
     const margin = pageMargin(width);
+    const panelWidth = width - margin * 2;
+    const headerHeight = mobile ? 88 : 74;
+    const toolsY = margin + headerHeight + 12;
+    const toolsHeight = stacked ? 266 : 132;
 
     this.backdrop.clear();
     this.backdrop.rect(0, 0, width, height);
     this.backdrop.fill({ color: UI.background });
     this.headerPanel.position.set(margin, margin);
-    this.headerPanel.setSize(width - margin * 2, mobile ? 60 : 70);
-    this.toolsPanel.position.set(margin, mobile ? 82 : 96);
-    this.toolsPanel.setSize(width - margin * 2, mobile ? 148 : 86);
+    this.headerPanel.setSize(panelWidth, headerHeight);
+    this.toolsPanel.position.set(margin, toolsY);
+    this.toolsPanel.setSize(panelWidth, toolsHeight);
 
     this.titleLabel.anchor.set(0, 0.5);
-    this.titleLabel.position.set(margin + 14, margin + (mobile ? 20 : 25));
+    this.titleLabel.position.set(margin + 14, margin + (mobile ? 25 : 23));
     this.instructionLabel.anchor.set(0, 0.5);
     this.instructionLabel.position.set(
       margin + 14,
-      margin + (mobile ? 44 : 52),
+      margin + (mobile ? 65 : 51),
     );
     this.moneyLabel.anchor.set(1, 0.5);
     this.moneyLabel.position.set(
       width - margin - (mobile ? 14 : 300),
-      margin + (mobile ? 19 : 27),
+      margin + (mobile ? 26 : 25),
     );
     this.clockLabel.visible = !mobile;
     this.clockLabel.anchor.set(1, 0.5);
-    this.clockLabel.position.set(
-      width - margin - (compact ? 108 : 108),
-      margin + 27,
-    );
-    this.resetButton.position.set(
-      width - margin - this.resetButton.width / 2 - 10,
-      margin + 30,
-    );
-    this.resetButton.visible = !mobile;
+    this.clockLabel.position.set(width - margin - 108, margin + 25);
 
-    if (mobile) {
-      this.addStationButton.position.set(margin + 66, 110);
-      this.removeStationButton.position.set(margin + 182, 110);
-      this.addLineButton.position.set(margin + 288, 110);
-      this.completeLineButton.position.set(width - margin - 55, 208);
-      this.startSimulationButton.position.set(width / 2, 208);
+    if (stacked) {
+      const contentLeft = margin + 12;
+      const contentWidth = panelWidth - 24;
+      const commandGap = 8;
+      const commandWidth = mobile ? (contentWidth - commandGap * 2) / 3 : 150;
+      const commandWidths = mobile
+        ? [commandWidth, commandWidth, commandWidth]
+        : [112, 112, 92];
+      const commandGroupWidth =
+        commandWidths.reduce((total, item) => total + item, 0) + commandGap * 2;
+      let commandX = margin + (panelWidth - commandGroupWidth) / 2;
+      [
+        this.addStationButton,
+        this.removeStationButton,
+        this.addLineButton,
+      ].forEach((button, index) => {
+        button.width = commandWidths[index];
+        button.position.set(commandX + button.width / 2, toolsY + 28);
+        commandX += button.width + commandGap;
+      });
+
       const modes = [
         this.showDefaultButton,
         this.showResidentialButton,
         this.showOfficeButton,
         this.showBothButton,
       ];
-      const modeWidth = (width - margin * 2 - 20) / 4;
+      const modeGap = 6;
+      const modeWidths = mobile
+        ? Array(4).fill((contentWidth - modeGap * 3) / 4)
+        : [84, 84, 84, 84];
+      const modeGroupWidth =
+        modeWidths.reduce((total: number, item) => total + item, 0) +
+        modeGap * 3;
+      let modeX = margin + (panelWidth - modeGroupWidth) / 2;
       modes.forEach((button, index) => {
-        button.width = modeWidth;
-        button.position.set(margin + modeWidth / 2 + index * modeWidth, 158);
+        button.width = modeWidths[index];
+        button.position.set(modeX + button.width / 2, toolsY + 78);
+        modeX += button.width + modeGap;
       });
+
+      const colorGap = mobile ? 4 : 8;
+      const colorWidth = (contentWidth - colorGap * 5) / 6;
       let column = 0;
       let row = 0;
       for (const button of this.colorButtons.values()) {
-        button.width = (width - margin * 2 - 28) / 6;
-        button.height = 44;
+        button.width = colorWidth;
+        button.height = 38;
         button.position.set(
-          margin + 16 + button.width / 2 + column * (button.width + 4),
-          248 + row * 48,
+          contentLeft + colorWidth / 2 + column * (colorWidth + colorGap),
+          toolsY + 126 + row * 44,
         );
         column++;
         if (column === 6) {
@@ -972,39 +995,75 @@ export class MetroBuildingScreen extends Container {
           row++;
         }
       }
-      this.addStationButton.width = 108;
-      this.removeStationButton.width = 108;
-      this.addLineButton.width = 88;
+
+      const actionGap = mobile ? 6 : 10;
+      this.resetButton.width = mobile ? 72 : 84;
+      this.completeLineButton.width = mobile ? 90 : 104;
+      this.startSimulationButton.width = mobile ? 156 : 176;
+      const actionsWidth =
+        this.resetButton.width +
+        this.completeLineButton.width +
+        this.startSimulationButton.width +
+        actionGap * 2;
+      let actionX = margin + (panelWidth - actionsWidth) / 2;
+      for (const button of [
+        this.resetButton,
+        this.completeLineButton,
+        this.startSimulationButton,
+      ]) {
+        button.position.set(actionX + button.width / 2, toolsY + 238);
+        actionX += button.width + actionGap;
+      }
     } else {
-      this.addStationButton.position.set(margin + 68, 118);
-      this.removeStationButton.position.set(margin + 190, 118);
-      this.addLineButton.position.set(margin + 304, 118);
-      this.completeLineButton.position.set(margin + 412, 118);
+      this.addStationButton.width = 112;
+      this.removeStationButton.width = 112;
+      this.addLineButton.width = 92;
+      this.completeLineButton.width = 104;
+      this.addStationButton.position.set(margin + 68, toolsY + 28);
+      this.removeStationButton.position.set(margin + 190, toolsY + 28);
+      this.addLineButton.position.set(margin + 304, toolsY + 28);
+      this.completeLineButton.position.set(margin + 412, toolsY + 28);
+
       const modes = [
         this.showDefaultButton,
         this.showResidentialButton,
         this.showOfficeButton,
         this.showBothButton,
       ];
+      modes.forEach((button) => {
+        button.width = 84;
+      });
       let modeX = width - margin - 42;
       for (const button of [...modes].reverse()) {
-        button.position.set(modeX, 118);
+        button.position.set(modeX, toolsY + 28);
         modeX -= button.width + 8;
       }
-      let colorX = margin + 42;
+
+      const colorGap = 5;
+      const colorAreaWidth = panelWidth - this.startSimulationButton.width - 34;
+      const colorWidth = Math.min(80, (colorAreaWidth - colorGap * 11) / 12);
+      let colorX = margin + 12 + colorWidth / 2;
       this.colorButtons.forEach((button) => {
-        button.position.set(colorX, 164);
-        colorX += 84;
+        button.width = colorWidth;
+        button.height = 35;
+        button.position.set(colorX, toolsY + 92);
+        colorX += colorWidth + colorGap;
       });
       this.startSimulationButton.position.set(
         width - margin - this.startSimulationButton.width / 2,
-        164,
+        toolsY + 92,
       );
+      this.resetButton.position.set(
+        width - margin - this.resetButton.width / 2 - 10,
+        margin + 37,
+      );
+      this.startSimulationButton.width = 176;
     }
+    this.resetButton.visible = true;
 
     const lineListVisible = !!this.gameState?.lines.length;
     const lineListX = margin;
-    const lineListY = mobile ? height - 176 : 198;
+    const lineListY = mobile ? height - 176 : toolsY + toolsHeight + 12;
     const lineListWidth = mobile ? width - margin * 2 : 270;
     const lineListHeight = mobile
       ? 146
@@ -1024,7 +1083,7 @@ export class MetroBuildingScreen extends Container {
       this.lineListBackground.stroke({ color: UI.border, width: 1 });
     }
 
-    const mapTop = mobile ? 246 : 194;
+    const mapTop = toolsY + toolsHeight + 12;
     const mapBottom = mobile && lineListVisible ? lineListHeight + 42 : 28;
     const availableWidth =
       width - margin * 2 - (mobile || !lineListVisible ? 0 : 290);
