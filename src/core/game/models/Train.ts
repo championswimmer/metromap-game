@@ -31,7 +31,7 @@ export function createTrain(
   startStationIdx: number = 0,
 ): Train {
   return {
-    id: `train-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+    id: `train-${lineId}-${startStationIdx}`,
     lineId,
     state: "MOVING",
     dwellRemaining: 0,

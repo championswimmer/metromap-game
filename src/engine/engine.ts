@@ -4,7 +4,13 @@ import type {
   DestroyOptions,
   RendererDestroyOptions,
 } from "pixi.js";
-import { Application, Assets, extensions, ResizePlugin } from "pixi.js";
+import {
+  Application,
+  Assets,
+  extensions,
+  RendererType,
+  ResizePlugin,
+} from "pixi.js";
 import "pixi.js/app";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -34,14 +40,37 @@ extensions.add(CreationNavigationPlugin);
  * It also initializes the PixiJS application and loads any assets in the `preload` bundle.
  */
 export class CreationEngine extends Application {
+  public get rendererBackend(): "webgpu" | "webgl" {
+    return this.renderer.type === RendererType.WEBGPU ? "webgpu" : "webgl";
+  }
+
   /** Initialize the application */
   public async init(opts: Partial<ApplicationOptions>): Promise<void> {
     opts.resizeTo ??= window;
     opts.resolution ??= getResolution();
+    opts.autoDensity ??= true;
 
-    await super.init(opts);
+    try {
+      await super.init({ ...opts, preference: "webgpu" });
+    } catch (webGpuError) {
+      console.warn(
+        "WebGPU renderer initialization failed; retrying with WebGL.",
+        webGpuError,
+      );
+      await super.init({ ...opts, preference: "webgl" });
+    }
 
     // Append the application canvas to the document body
+    this.canvas.tabIndex = 0;
+    this.canvas.setAttribute("role", "application");
+    this.canvas.setAttribute(
+      "aria-label",
+      "MetroMap metro network building game",
+    );
+    this.canvas.setAttribute(
+      "aria-description",
+      "Use the on-screen controls to generate a map, place stations, draw lines, and run the simulation.",
+    );
     document.getElementById("pixi-container")!.appendChild(this.canvas);
     // Add a visibility listener, so the app can pause sounds and screens
     document.addEventListener("visibilitychange", this.visibilityChange);
@@ -69,9 +98,11 @@ export class CreationEngine extends Application {
   /** Fire when document visibility changes - lose or regain focus */
   protected visibilityChange = () => {
     if (document.hidden) {
+      this.audio.pause();
       sound.pauseAll();
       this.navigation.blur();
     } else {
+      this.audio.resume();
       sound.resumeAll();
       this.navigation.focus();
     }

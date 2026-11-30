@@ -22,8 +22,9 @@ const stationCatchmentCache = new Map<string, CatchmentStats>();
  * considering surrounding 16 squares (radius 2) and water blocking.
  */
 function getStationCatchment(station: Station, map: MapGrid): CatchmentStats {
-  if (stationCatchmentCache.has(station.id)) {
-    return stationCatchmentCache.get(station.id)!;
+  const cacheKey = `${map.seed}-${station.id}`;
+  if (stationCatchmentCache.has(cacheKey)) {
+    return stationCatchmentCache.get(cacheKey)!;
   }
 
   let totalResidential = 0;
@@ -120,7 +121,7 @@ function getStationCatchment(station: Station, map: MapGrid): CatchmentStats {
   }
 
   const stats = { residential: totalResidential, office: totalOffice };
-  stationCatchmentCache.set(station.id, stats);
+  stationCatchmentCache.set(cacheKey, stats);
   return stats;
 }
 
@@ -132,11 +133,12 @@ function isValidLandTile(x: number, y: number, map: MapGrid): boolean {
 /**
  * Update passenger spawning for the game loop
  * @param gameState Current game state
- * @param deltaSeconds Time elapsed since last frame (real seconds)
+ * @param deltaMs Game time elapsed since the last frame, in milliseconds
  */
 export function updatePassengerSpawning(
   gameState: GameState,
-  deltaSeconds: number,
+  deltaMs: number,
+  random: () => number = Math.random,
 ): void {
   // Clear cache if map changed (simple check: if cache empty but stations exist)
   if (gameState.stations.length > 0 && stationCatchmentCache.size === 0) {
@@ -205,19 +207,25 @@ export function updatePassengerSpawning(
       sourcePotential = (stats.residential + stats.office) * 0.5;
     }
 
-    // Normalize potential (assuming max density ~100 * 16 squares = 1600)
-    // Let's scale it so a dense area spawns frequently.
-    // 50% density over 16 squares = 800.
-    // We want e.g. 1 passenger per 2 seconds in busy station?
-    // deltaSeconds is e.g. 0.016 (16ms) or more.
-    // Let's use a probabilistic check.
-
-    const densityFactor = sourcePotential / (100 * 100 * 25); // Tunable constant
+    // A station catchment covers at most 16 squares at density 100.
+    // BASE_SPAWN_RATE is passengers per game-hour, so convert the elapsed
+    // game time from milliseconds before applying the Poisson-style chance.
+    const densityFactor = Math.min(1, sourcePotential / (100 * 16));
     const spawnChance =
-      (BASE_SPAWN_RATE * spawnMultiplier * densityFactor * deltaSeconds) / 3600;
+      (BASE_SPAWN_RATE *
+        spawnMultiplier *
+        densityFactor *
+        Math.max(0, deltaMs)) /
+      3_600_000;
 
-    if (Math.random() < spawnChance) {
-      spawnPassengerAt(station, gameState, stationDestWeights, totalDestWeight);
+    if (random() < spawnChance) {
+      spawnPassengerAt(
+        station,
+        gameState,
+        stationDestWeights,
+        totalDestWeight,
+        random,
+      );
     }
   }
 }
@@ -227,6 +235,7 @@ function spawnPassengerAt(
   gameState: GameState,
   destWeights: Map<string, number>,
   totalDestWeight: number,
+  random: () => number,
 ): void {
   // Select Destination
   // Simple roulette wheel selection
@@ -238,7 +247,7 @@ function spawnPassengerAt(
 
   if (adjustedTotalWeight <= 0) return; // Only one station or no weights?
 
-  let randomVal = Math.random() * adjustedTotalWeight;
+  let randomVal = random() * adjustedTotalWeight;
   let targetStationId = "";
 
   for (const s of gameState.stations) {
@@ -275,6 +284,7 @@ function spawnPassengerAt(
     sourceStation.id,
     targetStationId,
     gameState.simulationTime,
+    random(),
   );
   passenger.path = path;
   // nextWaypointIndex starts at 0, which is the source station (path[0]).

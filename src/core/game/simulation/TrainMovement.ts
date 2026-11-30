@@ -18,9 +18,13 @@ import {
   Direction,
   type LineSegment,
 } from "../pathfinding/LinePath";
-import { engine } from "@app/getEngine";
 import { updatePassengerMovement } from "./PassengerMovement";
 import { deductTrainRunningCost } from "./Economics";
+import type { IAudioPlayer } from "../../interfaces/IAudioPlayer";
+
+export interface TrainMovementOptions {
+  audio?: IAudioPlayer;
+}
 
 /**
  * Initialize trains on lines that don't have them
@@ -40,6 +44,19 @@ export function initializeTrains(gameState: GameState): void {
       // Trains already exist (created in building screen)
       // Ensure existing trains have paths (e.g. after reload or first initialization)
       for (const train of line.trains) {
+        if (line.isLoop) {
+          const stationCount = line.stationIds.length - 1;
+          const currentIdx = train.currentStationIdx;
+          const targetIdx = train.targetStationIdx;
+          if (currentIdx >= stationCount || targetIdx >= stationCount) {
+            train.currentStationIdx = currentIdx % stationCount;
+            train.targetStationIdx =
+              train.direction === 1
+                ? (train.currentStationIdx + 1) % stationCount
+                : (train.currentStationIdx - 1 + stationCount) % stationCount;
+            train.currentSegment = null;
+          }
+        }
         // Ensure passengers array exists (for backward compatibility)
         if (!train.passengers) {
           train.passengers = [];
@@ -55,7 +72,11 @@ export function initializeTrains(gameState: GameState): void {
 /**
  * Update trains movement
  */
-export function updateTrains(gameState: GameState, deltaSeconds: number): void {
+export function updateTrains(
+  gameState: GameState,
+  deltaSeconds: number,
+  options: TrainMovementOptions = {},
+): void {
   for (const line of gameState.lines) {
     if (!line.trains) continue;
 
@@ -143,20 +164,20 @@ export function updateTrains(gameState: GameState, deltaSeconds: number): void {
           train.state = "STOPPED";
           train.dwellRemaining = TRAIN_STOP_DURATION_SQUARES;
 
-          engine().audio.playStationArrival();
-          setTimeout(() => engine().audio.playDoorChime(), 500);
+          options.audio?.playStationArrival();
+          setTimeout(() => options.audio?.playDoorChime(), 500);
 
           // Determine next target and direction BEFORE passenger boarding
           // This ensures passengers see the correct direction when deciding to board
           if (line.isLoop) {
+            const stationCount = line.stationIds.length - 1;
             // Circular movement
             if (train.direction === 1) {
               train.targetStationIdx =
-                (train.currentStationIdx + 1) % line.stationIds.length;
+                (train.currentStationIdx + 1) % stationCount;
             } else {
               train.targetStationIdx =
-                (train.currentStationIdx - 1 + line.stationIds.length) %
-                line.stationIds.length;
+                (train.currentStationIdx - 1 + stationCount) % stationCount;
             }
           } else {
             // Linear movement
@@ -215,7 +236,7 @@ export function updateTrainPath(
 
   if (!stationA || !stationB) return;
 
-  // Handle zero-distance segments (e.g. wrap-around on loops where start==end)
+  // Handle zero-distance segments (e.g. malformed loop data)
   if (stationA.id === stationB.id) {
     train.currentSegment = {
       fromStation: stationA,
@@ -230,16 +251,15 @@ export function updateTrainPath(
     return;
   }
 
-  // To ensure the train follows the exact path drawn on screen,
-  // we must calculate the path in the "canonical" direction (increasing index)
-  // as that's how the line was built and rendered.
-  // If the train is moving backwards, we calculate the forward path and reverse it.
-
-  const minIdx = Math.min(idxA, idxB);
-  const maxIdx = Math.max(idxA, idxB);
-
-  const canonicalFromId = line.stationIds[minIdx];
-  const canonicalToId = line.stationIds[maxIdx];
+  // To follow the drawn line exactly, always calculate in the direction in
+  // which the line was defined and reverse it for counter-running trains.
+  const stationCount = line.isLoop
+    ? line.stationIds.length - 1
+    : line.stationIds.length;
+  const canonicalFromIdx = train.direction === 1 ? idxA : idxB;
+  const canonicalToIdx = train.direction === 1 ? idxB : idxA;
+  const canonicalFromId = line.stationIds[canonicalFromIdx];
+  const canonicalToId = line.stationIds[canonicalToIdx];
 
   const canonicalFrom = gameState.stations.find(
     (s) => s.id === canonicalFromId,
@@ -249,8 +269,11 @@ export function updateTrainPath(
   // Determine "next" angle for optimization, matching MetroBuildingScreen logic
   // We look at the station *after* the segment end to smooth the corner
   let nextAngle: Direction | null = null;
-  if (maxIdx + 1 < line.stationIds.length) {
-    const nextNextId = line.stationIds[maxIdx + 1];
+  const nextNextIdx = line.isLoop
+    ? (canonicalToIdx + 1) % stationCount
+    : canonicalToIdx + 1;
+  if (nextNextIdx < stationCount) {
+    const nextNextId = line.stationIds[nextNextIdx];
     const nextNextStation = gameState.stations.find((s) => s.id === nextNextId);
     if (nextNextStation) {
       nextAngle = calculateSnapAngle(canonicalTo, nextNextStation);
@@ -260,8 +283,7 @@ export function updateTrainPath(
   // Calculate the canonical path
   const segment = calculateSegmentPath(canonicalFrom, canonicalTo, nextAngle);
 
-  // If train is moving backwards relative to line definition, reverse waypoints
-  if (idxA > idxB) {
+  if (train.direction === -1) {
     segment.waypoints.reverse();
   }
 

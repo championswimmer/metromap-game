@@ -56,6 +56,7 @@ export {
 // Controller
 export {
   GameController,
+  type GameControllerOptions,
   type StateChangeListener,
 } from "./game/GameController";
 
@@ -80,3 +81,4 @@ export type {
   InputEventType,
   InputCallback,
 } from "./interfaces/IInputHandler";
+export type { IAudioPlayer } from "./interfaces/IAudioPlayer";

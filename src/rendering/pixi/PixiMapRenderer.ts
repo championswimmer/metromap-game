@@ -1,220 +1,287 @@
-/**
- * Map Renderer for MetroMap.io
- * Renders the generated map grid using Pixi.js Graphics
- * Simple square tile rendering
- */
+import { BlurFilter, Container, Graphics } from "pixi.js";
 
-import { Container, Graphics } from "pixi.js";
-import type { MapGrid } from "@core/game/models/MapGrid";
-import { MAP_WIDTH, MAP_HEIGHT, TILE_SIZE } from "@core/game/config";
+import { MAP_HEIGHT, MAP_WIDTH, TILE_SIZE } from "@core/game/config";
+import type { GridSquare, MapGrid } from "@core/game/models/MapGrid";
+import type { VisualizationMode } from "@core/interfaces/types";
 
-// Visual constants
-const WATER_COLOR = 0x4a90e2;
-const LAND_COLOR = 0xe8e8e8;
-const GRID_LINE_COLOR = 0xd0d0d0;
-const GRID_LINE_ALPHA = 0.3;
+const LAND_COLOR = 0xe9eadf;
+const LAND_DETAIL_COLOR = 0xdfe2d5;
+const WATER_COLOR = 0x5bb8cb;
+const WATER_HIGHLIGHT_COLOR = 0xbcebf0;
+const SHORE_COLOR = 0x2e899c;
+const RESIDENTIAL_COLOR = 0x2d9c78;
+const OFFICE_COLOR = 0xef765d;
+const GRID_COLOR = 0x52635f;
 
-export type VisualizationMode = "DEFAULT" | "RESIDENTIAL" | "OFFICE" | "BOTH";
+export type { VisualizationMode } from "@core/interfaces/types";
 
 export class PixiMapRenderer extends Container {
-  private mapGraphics: Graphics;
-  private gridGraphics: Graphics;
+  private readonly baseLayer = new Graphics();
+  private readonly shoreLayer = new Graphics();
+  private readonly waterLayer = new Graphics();
+  private readonly densityLayer = new Graphics();
+  private readonly detailLayer = new Graphics();
+  private readonly gridLayer = new Graphics();
+  private readonly shoreBlur = new BlurFilter({
+    strength: 3.5,
+    quality: 3,
+    kernelSize: 7,
+  });
+
   private currentMap: MapGrid | null = null;
   private visualizationMode: VisualizationMode = "DEFAULT";
 
   constructor() {
     super();
-
-    // Map tiles layer
-    this.mapGraphics = new Graphics();
-    this.addChild(this.mapGraphics);
-
-    // Grid overlay layer
-    this.gridGraphics = new Graphics();
-    this.addChild(this.gridGraphics);
+    this.addChild(
+      this.baseLayer,
+      this.shoreLayer,
+      this.waterLayer,
+      this.densityLayer,
+      this.detailLayer,
+      this.gridLayer,
+    );
+    this.shoreLayer.filters = [this.shoreBlur];
+    this.cacheAsTexture({
+      resolution: 2,
+      antialias: true,
+    });
   }
 
-  /**
-   * Render the given map
-   */
   public renderMap(map: MapGrid): void {
+    if (this.currentMap === map) return;
     this.currentMap = map;
     this.redraw();
   }
 
-  /**
-   * Set visualization mode and re-render
-   */
   public setVisualizationMode(mode: VisualizationMode): void {
+    if (this.visualizationMode === mode) return;
     this.visualizationMode = mode;
-    if (this.currentMap) {
-      this.redraw();
-    }
+    this.redrawDensity();
+    this.drawGridLines();
+    this.updateCacheTexture();
   }
 
-  /**
-   * Get current visualization mode
-   */
   public getVisualizationMode(): VisualizationMode {
     return this.visualizationMode;
   }
 
-  /**
-   * Redraw the map with current visualization mode
-   */
   private redraw(): void {
     if (!this.currentMap) return;
 
-    this.mapGraphics.clear();
-    this.gridGraphics.clear();
+    const width = this.currentMap.width * TILE_SIZE;
+    const height = this.currentMap.height * TILE_SIZE;
 
-    // Draw each tile based on visualization mode
-    for (let y = 0; y < MAP_HEIGHT; y++) {
-      for (let x = 0; x < MAP_WIDTH; x++) {
-        const square = this.currentMap.squares[y][x];
+    this.baseLayer.clear().rect(0, 0, width, height).fill(LAND_COLOR);
+    this.drawTerrain();
+    this.redrawDensity();
+    this.drawLandDetails();
+    this.drawGridLines();
+    this.updateCacheTexture();
+  }
+
+  private drawTerrain(): void {
+    if (!this.currentMap) return;
+
+    this.shoreLayer.clear();
+    this.waterLayer.clear();
+
+    for (let y = 0; y < this.currentMap.height; y++) {
+      for (let x = 0; x < this.currentMap.width; x++) {
+        if (this.currentMap.squares[y][x].type !== "WATER") continue;
+
         const px = x * TILE_SIZE;
         const py = y * TILE_SIZE;
+        this.shoreLayer
+          .roundRect(
+            px - 2.25,
+            py - 2.25,
+            TILE_SIZE + 4.5,
+            TILE_SIZE + 4.5,
+            4.5,
+          )
+          .fill({ color: SHORE_COLOR, alpha: 0.58 });
 
-        if (square.type === "WATER") {
-          // Water tiles are always blue
-          this.mapGraphics.rect(px, py, TILE_SIZE, TILE_SIZE);
-          this.mapGraphics.fill(WATER_COLOR);
-        } else if (this.visualizationMode === "BOTH") {
-          // Split tile diagonally: top-left = residential (green), bottom-right = office (red)
-          const resColor = this.getResidentialColor(square.homeDensity);
-          const offColor = this.getOfficeColor(square.officeDensity);
+        this.waterLayer
+          .roundRect(px - 0.8, py - 0.8, TILE_SIZE + 1.6, TILE_SIZE + 1.6, 2.4)
+          .fill(WATER_COLOR);
 
-          // Draw bottom-right triangle (office) - draw first so residential overlays
-          this.mapGraphics.moveTo(px + TILE_SIZE, py); // top-right
-          this.mapGraphics.lineTo(px + TILE_SIZE, py + TILE_SIZE); // bottom-right
-          this.mapGraphics.lineTo(px, py + TILE_SIZE); // bottom-left
-          this.mapGraphics.lineTo(px + TILE_SIZE, py); // back to top-right
-          this.mapGraphics.fill(offColor);
+        if (this.hasLandNeighbor(x, y)) {
+          this.drawShorelineSegments(x, y);
+        }
 
-          // Draw top-left triangle (residential)
-          this.mapGraphics.moveTo(px, py); // top-left
-          this.mapGraphics.lineTo(px + TILE_SIZE, py); // top-right
-          this.mapGraphics.lineTo(px, py + TILE_SIZE); // bottom-left
-          this.mapGraphics.lineTo(px, py); // back to top-left
-          this.mapGraphics.fill(resColor);
-        } else {
-          // Single color tile based on mode
-          let color: number;
-
-          if (this.visualizationMode === "RESIDENTIAL") {
-            color = this.getResidentialColor(square.homeDensity);
-          } else if (this.visualizationMode === "OFFICE") {
-            color = this.getOfficeColor(square.officeDensity);
-          } else {
-            color = LAND_COLOR;
-          }
-
-          this.mapGraphics.rect(px, py, TILE_SIZE, TILE_SIZE);
-          this.mapGraphics.fill(color);
+        if (this.visualHash(x, y, 3) === 0) {
+          this.waterLayer
+            .moveTo(px + 4, py + 9)
+            .quadraticCurveTo(px + 8, py + 6.5, px + 12, py + 9)
+            .stroke({
+              width: 0.8,
+              color: WATER_HIGHLIGHT_COLOR,
+              alpha: 0.42,
+            });
         }
       }
     }
-
-    // Draw grid lines
-    this.drawGridLines();
   }
 
-  /**
-   * Get color for residential density (green shades)
-   * Density 0-99 maps to light to dark green
-   */
-  private getResidentialColor(density: number): number {
-    if (density === 0) {
-      return LAND_COLOR; // No density = default land color
+  private redrawDensity(): void {
+    this.densityLayer.clear();
+    if (!this.currentMap || this.visualizationMode === "DEFAULT") return;
+
+    for (const row of this.currentMap.squares) {
+      for (const square of row) {
+        if (square.type !== "LAND") continue;
+        this.drawDensityMarker(square);
+      }
+    }
+  }
+
+  private drawDensityMarker(square: GridSquare): void {
+    const cx = square.x * TILE_SIZE + TILE_SIZE / 2;
+    const cy = square.y * TILE_SIZE + TILE_SIZE / 2;
+    const both = this.visualizationMode === "BOTH";
+    const residential = this.visualizationMode === "RESIDENTIAL" || both;
+    const office = this.visualizationMode === "OFFICE" || both;
+
+    if (residential && square.homeDensity > 0) {
+      const strength = square.homeDensity / 99;
+      const radius = 3 + strength * 5.2;
+      this.densityLayer
+        .circle(cx + (both ? -2.25 : 0), cy + (both ? -2.25 : 0), radius)
+        .fill({
+          color: RESIDENTIAL_COLOR,
+          alpha: 0.13 + strength * 0.56,
+        });
     }
 
-    // Green gradient: from light green (low density) to dark green (high density)
-    // RGB: light green (144, 238, 144) to dark green (0, 100, 0)
-    const ratio = density / 99;
-    const r = Math.floor(144 * (1 - ratio) + 0 * ratio);
-    const g = Math.floor(238 * (1 - ratio) + 150 * ratio);
-    const b = Math.floor(144 * (1 - ratio) + 0 * ratio);
-
-    return (r << 16) | (g << 8) | b;
-  }
-
-  /**
-   * Get color for office density (red shades)
-   * Density 0-99 maps to light to dark red
-   */
-  private getOfficeColor(density: number): number {
-    if (density === 0) {
-      return LAND_COLOR; // No density = default land color
+    if (office && square.officeDensity > 0) {
+      const strength = square.officeDensity / 99;
+      const radius = 2.8 + strength * 5;
+      this.densityLayer
+        .roundRect(
+          cx + (both ? 2.25 : 0) - radius,
+          cy + (both ? 2.25 : 0) - radius,
+          radius * 2,
+          radius * 2,
+          both ? 1.8 : radius,
+        )
+        .fill({
+          color: OFFICE_COLOR,
+          alpha: 0.12 + strength * 0.54,
+        });
     }
-
-    // Red gradient: from light red (low density) to dark red (high density)
-    // RGB: light red (255, 182, 193) to dark red (139, 0, 0)
-    const ratio = density / 99;
-    const r = Math.floor(255 * (1 - ratio) + 200 * ratio);
-    const g = Math.floor(182 * (1 - ratio) + 0 * ratio);
-    const b = Math.floor(193 * (1 - ratio) + 0 * ratio);
-
-    return (r << 16) | (g << 8) | b;
   }
 
-  /**
-   * Draw grid lines overlay
-   */
+  private drawLandDetails(): void {
+    this.detailLayer.clear();
+    if (!this.currentMap) return;
+
+    for (let y = 0; y < this.currentMap.height; y++) {
+      for (let x = 0; x < this.currentMap.width; x++) {
+        const square = this.currentMap.squares[y][x];
+        if (square.type !== "LAND" || this.visualHash(x, y, 7) > 1) continue;
+
+        const px = x * TILE_SIZE;
+        const py = y * TILE_SIZE;
+        const size = this.visualHash(x, y, 2) + 2;
+        this.detailLayer
+          .roundRect(px + 6, py + 6, size, size, 1)
+          .fill({ color: LAND_DETAIL_COLOR, alpha: 0.65 });
+      }
+    }
+  }
+
   private drawGridLines(): void {
-    this.gridGraphics.setStrokeStyle({
-      width: 1,
-      color: GRID_LINE_COLOR,
-      alpha: GRID_LINE_ALPHA,
+    if (!this.currentMap) return;
+
+    this.gridLayer.clear();
+    const width = this.currentMap.width * TILE_SIZE;
+    const height = this.currentMap.height * TILE_SIZE;
+    this.gridLayer.setStrokeStyle({
+      width: 0.65,
+      color: GRID_COLOR,
+      alpha: this.visualizationMode === "DEFAULT" ? 0.16 : 0.1,
     });
 
-    // Vertical lines
-    for (let x = 0; x <= MAP_WIDTH; x++) {
-      this.gridGraphics.moveTo(x * TILE_SIZE, 0);
-      this.gridGraphics.lineTo(x * TILE_SIZE, MAP_HEIGHT * TILE_SIZE);
+    for (let x = 0; x <= this.currentMap.width; x++) {
+      this.gridLayer.moveTo(x * TILE_SIZE, 0).lineTo(x * TILE_SIZE, height);
     }
-
-    // Horizontal lines
-    for (let y = 0; y <= MAP_HEIGHT; y++) {
-      this.gridGraphics.moveTo(0, y * TILE_SIZE);
-      this.gridGraphics.lineTo(MAP_WIDTH * TILE_SIZE, y * TILE_SIZE);
+    for (let y = 0; y <= this.currentMap.height; y++) {
+      this.gridLayer.moveTo(0, y * TILE_SIZE).lineTo(width, y * TILE_SIZE);
     }
-
-    this.gridGraphics.stroke();
+    this.gridLayer.stroke();
   }
 
-  /**
-   * Get the total width of the rendered map
-   */
+  private drawShorelineSegments(x: number, y: number): void {
+    const px = x * TILE_SIZE;
+    const py = y * TILE_SIZE;
+    const isLand = (nx: number, ny: number): boolean =>
+      this.currentMap?.squares[ny]?.[nx]?.type === "LAND";
+
+    this.waterLayer.setStrokeStyle({
+      width: 1.1,
+      color: WATER_HIGHLIGHT_COLOR,
+      alpha: 0.64,
+    });
+    if (isLand(x, y - 1))
+      this.waterLayer.moveTo(px, py).lineTo(px + TILE_SIZE, py);
+    if (isLand(x + 1, y))
+      this.waterLayer
+        .moveTo(px + TILE_SIZE, py)
+        .lineTo(px + TILE_SIZE, py + TILE_SIZE);
+    if (isLand(x, y + 1))
+      this.waterLayer
+        .moveTo(px, py + TILE_SIZE)
+        .lineTo(px + TILE_SIZE, py + TILE_SIZE);
+    if (isLand(x - 1, y))
+      this.waterLayer.moveTo(px, py).lineTo(px, py + TILE_SIZE);
+    this.waterLayer.stroke();
+  }
+
+  private hasLandNeighbor(x: number, y: number): boolean {
+    return (
+      this.currentMap?.squares[y - 1]?.[x]?.type === "LAND" ||
+      this.currentMap?.squares[y + 1]?.[x]?.type === "LAND" ||
+      this.currentMap?.squares[y]?.[x - 1]?.type === "LAND" ||
+      this.currentMap?.squares[y]?.[x + 1]?.type === "LAND"
+    );
+  }
+
+  private visualHash(x: number, y: number, modulo: number): number {
+    const seed = this.currentMap?.seed ?? 0;
+    let value = Math.imul(x + 1, 0x1f123bb5) ^ Math.imul(y + 1, 0x5f356495);
+    value ^= seed | 0;
+    value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
+    return (value >>> 0) % modulo;
+  }
+
   public getMapWidth(): number {
     return MAP_WIDTH * TILE_SIZE;
   }
 
-  /**
-   * Get the total height of the rendered map
-   */
   public getMapHeight(): number {
     return MAP_HEIGHT * TILE_SIZE;
   }
 
-  /**
-   * Get tile size for external calculations
-   */
   public getTileSize(): number {
     return TILE_SIZE;
   }
 
-  /**
-   * Clear the map display
-   */
   public clear(): void {
-    this.mapGraphics.clear();
-    this.gridGraphics.clear();
+    for (const layer of [
+      this.baseLayer,
+      this.shoreLayer,
+      this.waterLayer,
+      this.densityLayer,
+      this.detailLayer,
+      this.gridLayer,
+    ]) {
+      layer.clear();
+    }
     this.currentMap = null;
+    this.updateCacheTexture();
   }
 
-  /**
-   * Get the current map being displayed
-   */
   public getCurrentMap(): MapGrid | null {
     return this.currentMap;
   }

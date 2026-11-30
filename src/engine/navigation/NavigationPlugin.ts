@@ -36,6 +36,9 @@ export class CreationNavigationPlugin {
    */
   public static destroy(): void {
     const app = this as unknown as Application;
+    app.renderer.off("resize", this._onResize ?? undefined);
+    this._onResize = null;
+    app.navigation.dispose();
     app.navigation = null as unknown as Navigation;
   }
 }

@@ -1,131 +1,102 @@
-import { List } from "@pixi/ui";
 import { animate } from "motion";
-import type { Text } from "pixi.js";
 import { BlurFilter, Container, Sprite, Texture } from "pixi.js";
 
 import { engine } from "@app/getEngine";
-import { Button } from "@rendering/components/Button";
-import { Label } from "@rendering/components/Label";
-import { RoundedBox } from "@rendering/components/RoundedBox";
-import { VolumeSlider } from "@rendering/components/VolumeSlider";
 import { userSettings } from "@app/utils/userSettings";
+import { FlatButton } from "@rendering/components/FlatButton";
+import { Label } from "@rendering/components/Label";
+import { Panel } from "@rendering/components/Panel";
+import { VolumeSlider } from "@rendering/components/VolumeSlider";
+import { isMobile, UI } from "@rendering/ui/theme";
 
-/** Popup for volume */
 export class SettingsPopup extends Container {
-  /** The dark semi-transparent background covering current screen */
-  private bg: Sprite;
-  /** Container for the popup UI components */
-  private panel: Container;
-  /** The popup title label */
-  private title: Text;
-  /** Button that closes the popup */
-  private doneButton: Button;
-  /** The panel background */
-  private panelBase: RoundedBox;
-  /** The build version label */
-  private versionLabel: Text;
-  /** Layout that organises the UI components */
-  private layout: List;
-  private masterSlider: VolumeSlider;
+  private readonly bg = new Sprite(Texture.WHITE);
+  private readonly panel = new Container();
+  private readonly base = new Panel({ color: UI.surface, radius: 22 });
+  private readonly eyebrow = new Label({
+    text: "PREFERENCES",
+    style: { fill: UI.primary, fontSize: 11, fontWeight: "700" },
+  });
+  private readonly title = new Label({
+    text: "Settings",
+    style: { fill: UI.text, fontSize: 30, fontWeight: "700" },
+  });
+  private readonly helper = new Label({
+    text: "Saved automatically on this device.",
+    style: { fill: UI.textMuted, fontSize: 13 },
+  });
+  private readonly version = new Label({
+    text: `VERSION ${APP_VERSION}`,
+    style: { fill: UI.textMuted, fontSize: 10 },
+  });
+  private readonly done = new FlatButton({
+    text: "Done",
+    width: 286,
+    height: 50,
+    backgroundColor: UI.primaryDark,
+  });
+  private readonly slider = new VolumeSlider("Master volume");
 
   constructor() {
     super();
-
-    this.bg = new Sprite(Texture.WHITE);
-    this.bg.tint = 0x0;
-    this.bg.interactive = true;
-    this.addChild(this.bg);
-
-    this.panel = new Container();
-    this.addChild(this.panel);
-
-    this.panelBase = new RoundedBox({ height: 425 });
-    this.panel.addChild(this.panelBase);
-
-    this.title = new Label({
-      text: "Settings",
-      style: {
-        fill: 0xec1561,
-        fontSize: 50,
-      },
-    });
-    this.title.y = -this.panelBase.boxHeight * 0.5 + 60;
-    this.panel.addChild(this.title);
-
-    this.doneButton = new Button({ text: "OK" });
-    this.doneButton.y = this.panelBase.boxHeight * 0.5 - 78;
-    this.doneButton.onPress.connect(() => engine().navigation.dismissPopup());
-    this.panel.addChild(this.doneButton);
-
-    this.versionLabel = new Label({
-      text: `Version ${APP_VERSION}`,
-      style: {
-        fill: 0xffffff,
-        fontSize: 12,
-      },
-    });
-    this.versionLabel.alpha = 0.5;
-    this.versionLabel.y = this.panelBase.boxHeight * 0.5 - 15;
-    this.panel.addChild(this.versionLabel);
-
-    this.layout = new List({ type: "vertical", elementsMargin: 4 });
-    this.layout.x = -140;
-    this.layout.y = -80;
-    this.panel.addChild(this.layout);
-
-    this.masterSlider = new VolumeSlider("Master Volume");
-    this.masterSlider.onUpdate.connect((v) => {
-      userSettings.setMasterVolume(v / 100);
-    });
-    this.layout.addChild(this.masterSlider);
+    this.bg.tint = UI.background;
+    this.bg.eventMode = "static";
+    this.bg.on("pointertap", () => engine().navigation.dismissPopup());
+    this.addChild(this.bg, this.panel);
+    this.panel.addChild(
+      this.base,
+      this.eyebrow,
+      this.title,
+      this.helper,
+      this.slider,
+      this.done,
+      this.version,
+    );
+    this.slider.onUpdate.connect((value) =>
+      userSettings.setMasterVolume(value / 100),
+    );
+    this.done.onPress.connect(() => engine().navigation.dismissPopup());
+    this.eyebrow.y = -112;
+    this.title.y = -78;
+    this.helper.y = -44;
+    this.slider.position.set(-140, 12);
+    this.done.position.set(0, 92);
+    this.version.y = 135;
   }
 
-  /** Resize the popup, fired whenever window size changes */
-  public resize(width: number, height: number) {
+  public prepare(): void {
+    this.slider.value = userSettings.getMasterVolume() * 100;
+  }
+
+  public resize(width: number, height: number): void {
+    const mobile = isMobile(width);
+    const panelWidth = Math.min(mobile ? width - 24 : 390, width - 24);
     this.bg.width = width;
     this.bg.height = height;
-    this.panel.x = width * 0.5;
-    this.panel.y = height * 0.5;
+    this.panel.position.set(width / 2, height / 2);
+    this.base.setSize(panelWidth, 330);
+    this.base.position.set(-panelWidth / 2, -165);
+    this.done.width = panelWidth - 52;
   }
 
-  /** Set things up just before showing the popup */
-  public prepare() {
-    this.masterSlider.value = userSettings.getMasterVolume() * 100;
-  }
-
-  /** Present the popup, animated */
-  public async show() {
-    const currentEngine = engine();
-    if (currentEngine.navigation.currentScreen) {
-      currentEngine.navigation.currentScreen.filters = [
-        new BlurFilter({ strength: 4 }),
-      ];
-    }
-
+  public async show(): Promise<void> {
+    const screen = engine().navigation.currentScreen;
+    if (screen) screen.filters = [new BlurFilter({ strength: 7 })];
     this.bg.alpha = 0;
-    this.panel.pivot.y = -400;
-    animate(this.bg, { alpha: 0.8 }, { duration: 0.2, ease: "linear" });
+    this.panel.alpha = 0;
+    this.panel.scale.set(1);
+    animate(this.bg, { alpha: 0.82 }, { duration: 0.18 });
     await animate(
-      this.panel.pivot,
-      { y: 0 },
-      { duration: 0.3, ease: "backOut" },
+      this.panel,
+      { alpha: 1 },
+      { duration: 0.24, ease: "easeOut" },
     );
   }
 
-  /** Dismiss the popup, animated */
-  public async hide() {
-    const currentEngine = engine();
-    if (currentEngine.navigation.currentScreen) {
-      currentEngine.navigation.currentScreen.filters = [];
-    }
-    animate(this.bg, { alpha: 0 }, { duration: 0.2, ease: "linear" });
-    await animate(
-      this.panel.pivot,
-      { y: -500 },
-      {
-        duration: 0.3,
-        ease: "backIn",
-      },
-    );
+  public async hide(): Promise<void> {
+    const screen = engine().navigation.currentScreen;
+    if (screen) screen.filters = [];
+    animate(this.bg, { alpha: 0 }, { duration: 0.15 });
+    await animate(this.panel, { alpha: 0 }, { duration: 0.15 });
   }
 }

@@ -6,41 +6,23 @@
 import { animate } from "motion";
 import { Container, Graphics, FederatedPointerEvent } from "pixi.js";
 
-import { PixiMapRenderer as MapRenderer } from "@rendering/pixi/PixiMapRenderer";
-import { PixiMetroRenderer as MetroRenderer } from "@rendering/pixi/PixiMetroRenderer";
-import {
-  TILE_SIZE,
-  STATION_BUILD_COST,
-  LINE_BUILD_COST_PER_SQUARE,
-} from "@core/game/config";
-import type { MapGrid } from "@core/game/models/MapGrid";
+import { PixiRenderer } from "@rendering/pixi/PixiRenderer";
 import type { Station } from "@core/game/models/Station";
 import { generateStationId } from "@core/game/models/Station";
-import type { Passenger } from "@core/game/models/Passenger";
 import type { GameState } from "@core/game/models/GameState";
-import {
-  createGameState,
-  addLine,
-  addStation,
-  saveGameState,
-  clearSavedGame,
-} from "@core/game/models/GameState";
 import type { MetroLine, LineColor } from "@core/game/models/MetroLine";
 import {
   LINE_COLORS,
   LINE_COLOR_HEX,
-  generateLineId,
   canAddStationToLine,
-  isLineLoop,
 } from "@core/game/models/MetroLine";
-import type { Train } from "@core/game/models/Train";
 import { FlatButton } from "@rendering/components/FlatButton";
 import { Label } from "@rendering/components/Label";
 import { Footer } from "@rendering/components/Footer";
-import {
-  calculateLineLength,
-  formatMoney,
-} from "@core/game/simulation/Economics";
+import { formatMoney } from "@core/game/simulation/Economics";
+import { GameController } from "@core/game/GameController";
+import { Panel } from "@rendering/components/Panel";
+import { isCompact, isMobile, pageMargin, UI } from "@rendering/ui/theme";
 
 type StationMode = "NONE" | "ADDING" | "REMOVING";
 type LineMode = "NONE" | "BUILDING";
@@ -82,13 +64,20 @@ export class MetroBuildingScreen extends Container {
     }
   > = new Map();
 
-  private mapRenderer: MapRenderer;
-  private metroRenderer: MetroRenderer;
+  private worldRenderer: PixiRenderer;
   private mapContainer: Container;
-  private mapBackground: Graphics;
   private footer: Footer;
+  private readonly backdrop = new Graphics();
+  private readonly headerPanel = new Panel({ color: UI.surface, alpha: 0.98 });
+  private readonly toolsPanel = new Panel({
+    color: UI.surfaceMuted,
+    alpha: 0.98,
+  });
+  private viewportWidth = 1440;
 
-  private gameState!: GameState;
+  private gameState!: Readonly<GameState>;
+  private controller?: GameController;
+  private unsubscribeState?: () => void;
   private stationMode: StationMode = "NONE";
   private lineMode: LineMode = "NONE";
 
@@ -103,13 +92,15 @@ export class MetroBuildingScreen extends Container {
 
   constructor() {
     super();
+    this.addChild(this.backdrop, this.headerPanel, this.toolsPanel);
 
     // Title
     this.titleLabel = new Label({
       text: "Build Your Metro",
       style: {
-        fontSize: 36,
-        fill: 0xffffff,
+        fontSize: 30,
+        fill: UI.text,
+        fontWeight: "700",
       },
     });
     this.addChild(this.titleLabel);
@@ -118,8 +109,8 @@ export class MetroBuildingScreen extends Container {
     this.instructionLabel = new Label({
       text: "Click + Station to add stations at grid vertices",
       style: {
-        fontSize: 18,
-        fill: 0xcccccc,
+        fontSize: 14,
+        fill: UI.textMuted,
       },
     });
     this.addChild(this.instructionLabel);
@@ -128,8 +119,8 @@ export class MetroBuildingScreen extends Container {
     this.moneyLabel = new Label({
       text: "$10000",
       style: {
-        fontSize: 24,
-        fill: 0x00ff00, // Green for positive money
+        fontSize: 23,
+        fill: UI.success,
         fontFamily: "monospace",
         fontWeight: "bold",
       },
@@ -140,7 +131,7 @@ export class MetroBuildingScreen extends Container {
     this.clockLabel = new Label({
       text: this.formatDateTime(new Date("2025-01-01T08:00:00")),
       style: {
-        fontSize: 20,
+        fontSize: 16,
         fill: 0x88ccff,
         fontFamily: "monospace",
       },
@@ -151,17 +142,8 @@ export class MetroBuildingScreen extends Container {
     this.mapContainer = new Container();
     this.addChild(this.mapContainer);
 
-    // Map background (border)
-    this.mapBackground = new Graphics();
-    this.mapContainer.addChild(this.mapBackground);
-
-    // Map renderer
-    this.mapRenderer = new MapRenderer();
-    this.mapContainer.addChild(this.mapRenderer);
-
-    // Metro Renderer (handles lines and stations)
-    this.metroRenderer = new MetroRenderer();
-    this.mapContainer.addChild(this.metroRenderer);
+    this.worldRenderer = new PixiRenderer();
+    this.mapContainer.addChild(this.worldRenderer);
 
     // Make map interactive
     this.mapContainer.eventMode = "static";
@@ -180,10 +162,10 @@ export class MetroBuildingScreen extends Container {
     // Add station button
     this.addStationButton = new FlatButton({
       text: "+ Station",
-      width: 120,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0x4a90e2,
+      width: 112,
+      height: 44,
+      fontSize: 15,
+      backgroundColor: UI.primaryDark,
     });
     this.addStationButton.onPress.connect(() =>
       this.toggleStationMode("ADDING"),
@@ -193,10 +175,10 @@ export class MetroBuildingScreen extends Container {
     // Remove station button
     this.removeStationButton = new FlatButton({
       text: "- Station",
-      width: 120,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0xe74c3c,
+      width: 112,
+      height: 44,
+      fontSize: 15,
+      backgroundColor: UI.danger,
     });
     this.removeStationButton.onPress.connect(() =>
       this.toggleStationMode("REMOVING"),
@@ -206,10 +188,10 @@ export class MetroBuildingScreen extends Container {
     // Add line button
     this.addLineButton = new FlatButton({
       text: "+ Line",
-      width: 100,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0x9b59b6,
+      width: 92,
+      height: 44,
+      fontSize: 15,
+      backgroundColor: UI.violet,
     });
     this.addLineButton.onPress.connect(() => this.startBuildingLine());
     this.addChild(this.addLineButton);
@@ -217,10 +199,10 @@ export class MetroBuildingScreen extends Container {
     // Complete line button
     this.completeLineButton = new FlatButton({
       text: "Complete",
-      width: 100,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0x27ae60,
+      width: 104,
+      height: 44,
+      fontSize: 15,
+      backgroundColor: UI.success,
     });
     this.completeLineButton.onPress.connect(() => this.completeLine());
     this.completeLineButton.visible = false;
@@ -229,10 +211,10 @@ export class MetroBuildingScreen extends Container {
     // Reset button (top right)
     this.resetButton = new FlatButton({
       text: "Reset",
-      width: 100,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0xe74c3c,
+      width: 84,
+      height: 42,
+      fontSize: 14,
+      backgroundColor: 0x7f1d3a,
     });
     this.resetButton.onPress.connect(() => this.resetGame());
     this.addChild(this.resetButton);
@@ -240,10 +222,10 @@ export class MetroBuildingScreen extends Container {
     // Start Simulation button
     this.startSimulationButton = new FlatButton({
       text: "Start Simulation",
-      width: 160,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0x22aa66,
+      width: 176,
+      height: 44,
+      fontSize: 16,
+      backgroundColor: UI.success,
     });
     this.startSimulationButton.onPress.connect(() => this.startSimulation());
     this.addChild(this.startSimulationButton);
@@ -258,10 +240,10 @@ export class MetroBuildingScreen extends Container {
     // Visualization mode buttons
     this.showDefaultButton = new FlatButton({
       text: "Default",
-      width: 100,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x666666,
+      width: 84,
+      height: 42,
+      fontSize: 13,
+      backgroundColor: 0x52647c,
     });
     this.showDefaultButton.onPress.connect(() =>
       this.setVisualizationMode("DEFAULT"),
@@ -269,11 +251,11 @@ export class MetroBuildingScreen extends Container {
     this.addChild(this.showDefaultButton);
 
     this.showResidentialButton = new FlatButton({
-      text: "Residential",
-      width: 120,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x44aa44,
+      text: "Homes",
+      width: 84,
+      height: 42,
+      fontSize: 13,
+      backgroundColor: 0x138a68,
     });
     this.showResidentialButton.onPress.connect(() =>
       this.setVisualizationMode("RESIDENTIAL"),
@@ -281,11 +263,11 @@ export class MetroBuildingScreen extends Container {
     this.addChild(this.showResidentialButton);
 
     this.showOfficeButton = new FlatButton({
-      text: "Office",
-      width: 100,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0xcc4444,
+      text: "Offices",
+      width: 84,
+      height: 42,
+      fontSize: 13,
+      backgroundColor: 0xc24176,
     });
     this.showOfficeButton.onPress.connect(() =>
       this.setVisualizationMode("OFFICE"),
@@ -293,11 +275,11 @@ export class MetroBuildingScreen extends Container {
     this.addChild(this.showOfficeButton);
 
     this.showBothButton = new FlatButton({
-      text: "Both",
-      width: 100,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x8855aa,
+      text: "Layers",
+      width: 84,
+      height: 42,
+      fontSize: 13,
+      backgroundColor: UI.violet,
     });
     this.showBothButton.onPress.connect(() =>
       this.setVisualizationMode("BOTH"),
@@ -333,6 +315,8 @@ export class MetroBuildingScreen extends Container {
     // Reset station modes
     this.stationMode = "NONE";
     this.lineMode = "BUILDING";
+    this.addStationButton.textView = "+ Station";
+    this.removeStationButton.textView = "- Station";
 
     // Reset current line
     this.currentLine = {
@@ -377,6 +361,14 @@ export class MetroBuildingScreen extends Container {
    * Select a color for the current line
    */
   private selectLineColor(color: LineColor): void {
+    const result = this.controller?.dispatch({
+      type: "START_LINE",
+      payload: { color },
+    });
+    if (!result?.success) {
+      this.instructionLabel.text = `Error: ${result?.error ?? "Cannot start line"}`;
+      return;
+    }
     this.currentLine.color = color;
     this.hideColorPicker();
     this.completeLineButton.visible = true;
@@ -393,25 +385,12 @@ export class MetroBuildingScreen extends Container {
       return;
     }
 
-    // Create the line with 1 initial train
-    const line: MetroLine = {
-      id: generateLineId(),
-      color: this.currentLine.color,
-      stationIds: this.currentLine.stationIds,
-      isLoop: isLineLoop(this.currentLine.stationIds),
-      trains: [],
-    };
-
-    // Add the first train to the line
-    const train = this.createTrainForLine(line, 1, 0);
-    line.trains.push(train);
-
-    // Add line with duplicate color guard
-    const success = addLine(this.gameState, line);
-    if (!success) {
-      this.instructionLabel.text = `Error: ${line.color} line already exists!`;
+    const result = this.controller?.dispatch({ type: "COMPLETE_LINE" });
+    if (!result?.success) {
+      this.instructionLabel.text = `Error: ${result?.error ?? "Cannot complete line"}`;
       return;
     }
+    const line = result.data as MetroLine;
 
     console.log(
       `Created ${line.color} line with ${line.stationIds.length} stations`,
@@ -438,7 +417,7 @@ export class MetroBuildingScreen extends Container {
    */
   private async resetGame(): Promise<void> {
     // Clear saved game
-    clearSavedGame();
+    this.controller?.clearSaved();
     console.log("Game reset - saved data cleared");
 
     // Import MapPickerScreen dynamically to avoid circular dependency
@@ -481,66 +460,36 @@ export class MetroBuildingScreen extends Container {
    * Start the simulation
    */
   private async startSimulation(): Promise<void> {
+    if (!this.controller) return;
     // Save current state
-    saveGameState(this.gameState);
+    this.controller.save();
 
     // Import and navigate to simulation screen
     const { MetroSimulationScreen } = await import("./MetroSimulationScreen");
     const { engine } = await import("@app/getEngine");
 
-    await engine().navigation.showScreen(MetroSimulationScreen);
-    const screen = engine().navigation.currentScreen as InstanceType<
-      typeof MetroSimulationScreen
-    >;
-    if (screen && screen.setGameState) {
-      screen.setGameState(this.gameState);
-      screen.startSimulation();
-    }
+    const createScreen = Object.assign(
+      () => {
+        const screen = new MetroSimulationScreen();
+        screen.setController(this.controller!);
+        screen.startSimulation();
+        return screen;
+      },
+      { assetBundles: MetroSimulationScreen.assetBundles },
+    );
+    await engine().navigation.showScreen(createScreen);
   }
 
-  /**
-   * Set the map to display
-   */
-  public setMap(map: MapGrid): void {
-    // Initialize game state
-    this.gameState = createGameState(map.seed, map);
-    this.mapRenderer.renderMap(map);
-    this.drawMapBackground();
-    this.updateMetroRenderer();
+  public setController(controller: GameController): void {
+    this.unsubscribeState?.();
+    this.controller = controller;
+    this.gameState = controller.getState();
+    this.unsubscribeState = controller.subscribe(() => {
+      this.updateMoneyDisplay();
+      this.updateMetroRenderer();
+    });
 
-    // Update clock display
-    const time =
-      this.gameState.simulationTime ||
-      new Date("2025-01-01T08:00:00").getTime();
-    const currentDate = new Date(time);
-    this.clockLabel.text = this.formatDateTime(currentDate);
-
-    // Update money display
-    this.updateMoneyDisplay();
-  }
-
-  /**
-   * Load game state (for restoring saved game)
-   */
-  public setGameState(gameState: GameState): void {
-    if (!gameState) {
-      console.error(
-        "MetroBuildingScreen.setGameState called with undefined gameState",
-      );
-      return;
-    }
-    this.gameState = gameState;
-
-    // Ensure simulationTime is valid
-    if (
-      !this.gameState.simulationTime ||
-      isNaN(this.gameState.simulationTime)
-    ) {
-      this.gameState.simulationTime = new Date("2025-01-01T08:00:00").getTime();
-    }
-
-    this.mapRenderer.renderMap(gameState.map);
-    this.drawMapBackground();
+    this.worldRenderer.renderMap({ grid: this.gameState.map });
     this.updateMetroRenderer();
 
     // Update clock display
@@ -588,11 +537,10 @@ export class MetroBuildingScreen extends Container {
    */
   private onMapClick(event: FederatedPointerEvent): void {
     // Get click position relative to map renderer
-    const localPos = this.mapRenderer.toLocal(event.global);
-
-    // Convert to vertex coordinates
-    const vertexX = Math.round(localPos.x / TILE_SIZE);
-    const vertexY = Math.round(localPos.y / TILE_SIZE);
+    const { x: vertexX, y: vertexY } = this.worldRenderer.screenToVertex(
+      event.globalX,
+      event.globalY,
+    );
 
     // Validate vertex is within bounds
     if (
@@ -632,8 +580,14 @@ export class MetroBuildingScreen extends Container {
       return;
     }
 
-    // Check if we can add this station to the line
-    if (!canAddStationToLine(this.currentLine.stationIds, stationId)) {
+    const result = this.controller?.dispatch({
+      type: "ADD_STATION_TO_LINE",
+      payload: { stationId },
+    });
+    if (
+      !result?.success ||
+      !canAddStationToLine(this.currentLine.stationIds, stationId)
+    ) {
       console.log("Station already in line (or would create invalid path)");
       return;
     }
@@ -679,61 +633,15 @@ export class MetroBuildingScreen extends Container {
    */
   private handleRemoveStation(vertexX: number, vertexY: number): void {
     const stationId = generateStationId(vertexX, vertexY);
-    const index = this.gameState.stations.findIndex((s) => s.id === stationId);
-    const station = this.gameState.stations[index];
-
-    if (index === -1) {
+    const result = this.controller?.dispatch({
+      type: "REMOVE_STATION",
+      payload: { stationId },
+    });
+    if (!result?.success) {
       console.log("No station at this vertex");
       return;
     }
-
-    // Do not remove stations that are part of any existing line
-    const stationInUse = this.gameState.lines.some((line) =>
-      line.stationIds.includes(stationId),
-    );
-    if (stationInUse) {
-      console.log(
-        `Cannot remove station at vertex (${vertexX}, ${vertexY}): it is used by an existing line`,
-      );
-      return;
-    }
-
-    const referencesStation = (passenger?: Passenger): boolean => {
-      if (!passenger) return false;
-      return (
-        passenger.sourceStationId === stationId ||
-        passenger.destinationStationId === stationId ||
-        passenger.currentStationId === stationId
-      );
-    };
-
-    // Clean up passengers referencing the station across game state, station queues, and trains
-    if (station) {
-      station.passengers = station.passengers.filter(
-        (p) => !referencesStation(p),
-      );
-    }
-
-    this.gameState.passengers = this.gameState.passengers.filter(
-      (p) => !referencesStation(p),
-    );
-
-    this.gameState.lines.forEach((line) => {
-      line.trains.forEach((train) => {
-        if (!train.passengers) return;
-        train.passengers = train.passengers.filter(
-          (p) => !referencesStation(p),
-        );
-      });
-    });
-
-    // Remove the station and refund its cost
-    this.gameState.stations.splice(index, 1);
-    this.gameState.money += STATION_BUILD_COST;
     console.log(`Removed station at vertex (${vertexX}, ${vertexY})`);
-
-    // Save state after removal
-    saveGameState(this.gameState);
 
     // Update money display
     this.updateMoneyDisplay();
@@ -768,15 +676,12 @@ export class MetroBuildingScreen extends Container {
    * Add a station at the given vertex
    */
   private addStationAtVertex(vertexX: number, vertexY: number): void {
-    const station: Station = {
-      id: generateStationId(vertexX, vertexY),
-      vertexX,
-      vertexY,
-      passengers: [],
-      label: "", // Will be assigned by addStation()
-    };
-
-    addStation(this.gameState, station);
+    const result = this.controller?.dispatch({
+      type: "PLACE_STATION",
+      payload: { vertexX, vertexY },
+    });
+    if (!result?.success) return;
+    const station = result.data as Station;
     console.log(
       `Added station ${station.id} (${station.label}) at vertex (${vertexX}, ${vertexY})`,
     );
@@ -792,9 +697,6 @@ export class MetroBuildingScreen extends Container {
    * Update all metro visual elements
    */
   private updateMetroRenderer(): void {
-    this.metroRenderer.renderStations(this.gameState.stations);
-
-    // Prepare temp line if needed
     let tempLine: MetroLine | undefined;
     if (
       this.lineMode === "BUILDING" &&
@@ -810,11 +712,7 @@ export class MetroBuildingScreen extends Container {
       };
     }
 
-    this.metroRenderer.renderLines(
-      this.gameState.lines,
-      this.gameState.stations,
-      tempLine,
-    );
+    this.worldRenderer.renderMetro(this.gameState, tempLine);
 
     // Update line list UI
     this.updateLineList();
@@ -827,9 +725,13 @@ export class MetroBuildingScreen extends Container {
     // Clear existing line items
     this.lineItemsContainer.removeChildren();
     this.lineControls.clear();
+    this.lineListContainer.visible = this.gameState.lines.length > 0;
 
-    const itemHeight = 60;
-    const itemSpacing = 10;
+    const itemHeight = 66;
+    const itemSpacing = 8;
+    const panelWidth = isMobile(this.viewportWidth)
+      ? this.viewportWidth - pageMargin(this.viewportWidth) * 2 - 20
+      : 250;
     let yOffset = 10;
 
     for (const line of this.gameState.lines) {
@@ -841,7 +743,7 @@ export class MetroBuildingScreen extends Container {
 
       // Background
       const bg = new Graphics();
-      bg.roundRect(0, 0, 250, itemHeight - 5, 8);
+      bg.roundRect(0, 0, panelWidth, itemHeight - 5, 12);
       bg.fill(LINE_COLOR_HEX[line.color]);
       bg.alpha = 0.3;
       itemContainer.addChild(bg);
@@ -876,12 +778,12 @@ export class MetroBuildingScreen extends Container {
       // Delete button
       const deleteButton = new FlatButton({
         text: "🗑️",
-        width: 30,
-        height: 30,
+        width: 40,
+        height: 42,
         fontSize: 18,
         backgroundColor: 0x555555,
       });
-      deleteButton.x = 125;
+      deleteButton.x = panelWidth - 130;
       deleteButton.y = (itemHeight - 5) / 2;
       deleteButton.onPress.connect(() => this.deleteLine(line.id));
       itemContainer.addChild(deleteButton);
@@ -889,12 +791,12 @@ export class MetroBuildingScreen extends Container {
       // Minus button
       const minusButton = new FlatButton({
         text: "-",
-        width: 30,
-        height: 30,
+        width: 40,
+        height: 42,
         fontSize: 20,
         backgroundColor: 0xe74c3c,
       });
-      minusButton.x = 170;
+      minusButton.x = panelWidth - 86;
       minusButton.y = (itemHeight - 5) / 2;
       minusButton.onPress.connect(() => this.decreaseTrainCount(line.id));
       minusButton.alpha = trainCount > 1 ? 1.0 : 0.3;
@@ -904,12 +806,12 @@ export class MetroBuildingScreen extends Container {
       // Plus button
       const plusButton = new FlatButton({
         text: "+",
-        width: 30,
-        height: 30,
+        width: 40,
+        height: 42,
         fontSize: 20,
         backgroundColor: 0x27ae60,
       });
-      plusButton.x = 215;
+      plusButton.x = panelWidth - 42;
       plusButton.y = (itemHeight - 5) / 2;
       plusButton.onPress.connect(() => this.increaseTrainCount(line.id));
       plusButton.alpha = trainCount < 5 ? 1.0 : 0.3;
@@ -935,171 +837,21 @@ export class MetroBuildingScreen extends Container {
    * Delete a line and refund its build cost
    */
   private deleteLine(lineId: string): void {
-    const lineIndex = this.gameState.lines.findIndex((l) => l.id === lineId);
-    if (lineIndex === -1) return;
-
-    const line = this.gameState.lines[lineIndex];
-    const lineLength = calculateLineLength(line, this.gameState);
-    this.gameState.money += lineLength * LINE_BUILD_COST_PER_SQUARE;
-
-    const trainIds = new Set<string>();
-    const passengersToRemove = new Set<string>();
-
-    line.trains.forEach((train) => {
-      trainIds.add(train.id);
-      if (Array.isArray(train.passengers)) {
-        train.passengers.forEach((p) => passengersToRemove.add(p.id));
-        train.passengers = [];
-      }
-    });
-
-    const passengerUsesLine = (passenger: Passenger): boolean => {
-      if (!passenger) return false;
-
-      if (passenger.currentTrainId && trainIds.has(passenger.currentTrainId)) {
-        return true;
-      }
-
-      const currentStationId = passenger.currentStationId;
-      const nextWaypointId = passenger.path[passenger.nextWaypointIndex];
-      if (!currentStationId || !nextWaypointId) return false;
-
-      const fromIdx = line.stationIds.indexOf(currentStationId);
-      const toIdx = line.stationIds.indexOf(nextWaypointId);
-      return fromIdx !== -1 && toIdx !== -1;
-    };
-
-    // Remove passengers associated with this line
-    this.gameState.passengers = this.gameState.passengers.filter((p) => {
-      const shouldRemove = passengersToRemove.has(p.id) || passengerUsesLine(p);
-      if (shouldRemove) {
-        passengersToRemove.add(p.id);
-      }
-      return !shouldRemove;
-    });
-
-    // Clean station queues
-    this.gameState.stations.forEach((station) => {
-      station.passengers = station.passengers.filter((p) => {
-        if (passengersToRemove.has(p.id) || passengerUsesLine(p)) {
-          passengersToRemove.add(p.id);
-          return false;
-        }
-        return true;
-      });
-    });
-
-    // Remove line and its trains
-    this.gameState.lines.splice(lineIndex, 1);
-
-    saveGameState(this.gameState);
-    this.updateMoneyDisplay();
-    this.updateMetroRenderer();
+    this.controller?.dispatch({ type: "REMOVE_LINE", payload: { lineId } });
   }
 
   /**
    * Increase train count for a line
    */
   private increaseTrainCount(lineId: string): void {
-    const line = this.gameState.lines.find((l) => l.id === lineId);
-    if (!line || line.trains.length >= 5) return;
-
-    // Get train count for direction and delay calculation
-    const trainNumber = line.trains.length + 1; // 1-indexed for user display
-
-    // Odd trains (1, 3, 5) move forward (direction 1)
-    // Even trains (2, 4) move backward (direction -1)
-    const direction = trainNumber % 2 === 1 ? 1 : -1;
-
-    // Trains 3+ start with delay (half the line length)
-    const startStationIdx = this.calculateStartStationIdx(
-      trainNumber,
-      direction,
-      line.stationIds.length,
-    );
-
-    const train = this.createTrainForLine(line, direction, startStationIdx);
-    line.trains.push(train);
-
-    saveGameState(this.gameState);
-    this.updateMoneyDisplay();
-    this.updateLineList();
-  }
-
-  /**
-   * Calculate starting station index for a train based on train number and direction
-   */
-  private calculateStartStationIdx(
-    trainNumber: number,
-    direction: 1 | -1,
-    stationCount: number,
-  ): number {
-    if (trainNumber <= 2) {
-      return direction === 1 ? 0 : Math.max(stationCount - 1, 0);
-    }
-
-    if (direction === 1) {
-      return Math.floor(stationCount / 2);
-    } else {
-      return stationCount - 1 - Math.floor(stationCount / 2);
-    }
+    this.controller?.dispatch({ type: "ADD_TRAIN", payload: { lineId } });
   }
 
   /**
    * Decrease train count for a line
    */
   private decreaseTrainCount(lineId: string): void {
-    const line = this.gameState.lines.find((l) => l.id === lineId);
-    if (!line || line.trains.length <= 1) return;
-
-    // Remove the last train
-    line.trains.pop();
-
-    saveGameState(this.gameState);
-    this.updateMoneyDisplay();
-    this.updateLineList();
-  }
-
-  /**
-   * Create a train for a line with specific configuration
-   */
-  private createTrainForLine(
-    line: MetroLine,
-    direction: 1 | -1,
-    startStationIdx: number,
-  ): Train {
-    // Calculate target station index based on direction, handling edge cases
-    // Note: In edge cases where target equals current (e.g., backward train at station 0),
-    // the simulation will immediately trigger arrival logic, which then recalculates
-    // the next valid target based on line type and direction (see TrainMovement.ts)
-    let targetStationIdx: number;
-    if (direction === 1) {
-      // Moving forward - clamp to last station
-      targetStationIdx = Math.min(
-        startStationIdx + 1,
-        line.stationIds.length - 1,
-      );
-    } else {
-      // Moving backward - clamp to first station
-      targetStationIdx = Math.max(startStationIdx - 1, 0);
-    }
-
-    const train: Train = {
-      id: `train-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      lineId: line.id,
-      state: "MOVING" as const,
-      dwellRemaining: 0,
-      currentStationIdx: startStationIdx,
-      targetStationIdx,
-      progress: 0,
-      direction,
-      currentSegment: null,
-      totalLength: 0,
-      passengers: [],
-      capacity: 30, // TRAIN_MAX_CAPACITY
-    };
-
-    return train;
+    this.controller?.dispatch({ type: "REMOVE_TRAIN", payload: { lineId } });
   }
 
   /**
@@ -1108,7 +860,7 @@ export class MetroBuildingScreen extends Container {
   private setVisualizationMode(
     mode: "DEFAULT" | "RESIDENTIAL" | "OFFICE" | "BOTH",
   ): void {
-    this.mapRenderer.setVisualizationMode(mode);
+    this.worldRenderer.setVisualizationMode(mode);
 
     // Update button styles to show active state
     const activeOpacity = 1.0;
@@ -1127,24 +879,6 @@ export class MetroBuildingScreen extends Container {
   /**
    * Draw background/border for the map
    */
-  private drawMapBackground(): void {
-    this.mapBackground.clear();
-
-    const mapWidth = this.mapRenderer.getMapWidth();
-    const mapHeight = this.mapRenderer.getMapHeight();
-    const padding = 4;
-
-    // Border
-    this.mapBackground.roundRect(
-      -padding,
-      -padding,
-      mapWidth + padding * 2,
-      mapHeight + padding * 2,
-      4,
-    );
-    this.mapBackground.fill({ color: 0x333333 });
-  }
-
   /** Prepare the screen just before showing */
   public prepare() {
     // Reset to initial state if needed
@@ -1162,151 +896,143 @@ export class MetroBuildingScreen extends Container {
   public async resume() {}
 
   /** Fully reset */
-  public reset() {}
+  public reset() {
+    this.unsubscribeState?.();
+    this.unsubscribeState = undefined;
+  }
 
   /** Resize the screen */
   public resize(width: number, height: number) {
-    // Top Bar (Y=30)
-    const topBarY = 30;
+    this.viewportWidth = width;
+    const compact = isCompact(width);
+    const mobile = isMobile(width);
+    const margin = pageMargin(width);
 
-    // Title at top left
+    this.backdrop.clear();
+    this.backdrop.rect(0, 0, width, height);
+    this.backdrop.fill({ color: UI.background });
+    this.headerPanel.position.set(margin, margin);
+    this.headerPanel.setSize(width - margin * 2, mobile ? 60 : 70);
+    this.toolsPanel.position.set(margin, mobile ? 82 : 96);
+    this.toolsPanel.setSize(width - margin * 2, mobile ? 148 : 86);
+
     this.titleLabel.anchor.set(0, 0.5);
-    this.titleLabel.x = 20;
-    this.titleLabel.y = topBarY;
-
-    // Instructions below title
+    this.titleLabel.position.set(margin + 14, margin + (mobile ? 20 : 25));
     this.instructionLabel.anchor.set(0, 0.5);
-    this.instructionLabel.x = 20;
-    this.instructionLabel.y = topBarY + 30;
-
-    // Reset button at top right
-    this.resetButton.x = width - 20 - this.resetButton.width / 2;
-    this.resetButton.y = topBarY;
-
-    // Clock to left of Reset Control
-    this.clockLabel.anchor.set(1, 0.5);
-    this.clockLabel.x = width - 130;
-    this.clockLabel.y = topBarY;
-
-    // Money display to left of clock
+    this.instructionLabel.position.set(
+      margin + 14,
+      margin + (mobile ? 44 : 52),
+    );
     this.moneyLabel.anchor.set(1, 0.5);
-    const clockLeft = this.clockLabel.x - this.clockLabel.width;
-    const moneyGap = 20;
-    this.moneyLabel.x = clockLeft - moneyGap;
-    this.moneyLabel.y = topBarY;
+    this.moneyLabel.position.set(
+      width - margin - (mobile ? 14 : 300),
+      margin + (mobile ? 19 : 27),
+    );
+    this.clockLabel.visible = !mobile;
+    this.clockLabel.anchor.set(1, 0.5);
+    this.clockLabel.position.set(
+      width - margin - (compact ? 108 : 108),
+      margin + 27,
+    );
+    this.resetButton.position.set(
+      width - margin - this.resetButton.width / 2 - 10,
+      margin + 30,
+    );
+    this.resetButton.visible = !mobile;
 
-    // --- Controls Row 1 (Y=100) ---
-    const row1Y = 100;
-    const gap = 15;
-
-    // Left: Station and Line controls
-    let leftX = 20 + this.addStationButton.width / 2;
-
-    this.addStationButton.x = leftX;
-    this.addStationButton.y = row1Y;
-    leftX +=
-      this.addStationButton.width / 2 +
-      gap +
-      this.removeStationButton.width / 2;
-
-    this.removeStationButton.x = leftX;
-    this.removeStationButton.y = row1Y;
-    leftX +=
-      this.removeStationButton.width / 2 +
-      gap * 2 +
-      this.addLineButton.width / 2;
-
-    this.addLineButton.x = leftX;
-    this.addLineButton.y = row1Y;
-    leftX +=
-      this.addLineButton.width / 2 + gap + this.completeLineButton.width / 2;
-
-    this.completeLineButton.x = leftX;
-    this.completeLineButton.y = row1Y;
-
-    // Right: Visualization controls
-    let rightX = width - 20 - this.showBothButton.width / 2;
-
-    this.showBothButton.x = rightX;
-    this.showBothButton.y = row1Y;
-    rightX -=
-      this.showBothButton.width / 2 + gap + this.showOfficeButton.width / 2;
-
-    this.showOfficeButton.x = rightX;
-    this.showOfficeButton.y = row1Y;
-    rightX -=
-      this.showOfficeButton.width / 2 +
-      gap +
-      this.showResidentialButton.width / 2;
-
-    this.showResidentialButton.x = rightX;
-    this.showResidentialButton.y = row1Y;
-    rightX -=
-      this.showResidentialButton.width / 2 +
-      gap +
-      this.showDefaultButton.width / 2;
-
-    this.showDefaultButton.x = rightX;
-    this.showDefaultButton.y = row1Y;
-
-    // --- Controls Row 2 (Y=150) ---
-    const row2Y = 150;
-
-    // Left: Color picker buttons
-    let colorX = 20 + 40; // 40 is half-width
-    this.colorButtons.forEach((button) => {
-      button.x = colorX;
-      button.y = row2Y;
-      colorX += 80 + 5;
-    });
-
-    // Right: Start Simulation button
-    this.startSimulationButton.x =
-      width - 20 - this.startSimulationButton.width / 2;
-    this.startSimulationButton.y = row2Y;
-
-    // Line list panel (left side, below controls)
-    const lineListX = 20;
-    const lineListY = 200;
-    const lineListWidth = 270;
-    const lineListMaxHeight = height - lineListY - 10;
-
-    this.lineListContainer.x = lineListX;
-    this.lineListContainer.y = lineListY;
-
-    // Draw background for line list
-    this.lineListBackground.clear();
-    if (this.gameState && this.gameState.lines.length > 0) {
-      const lineListHeight = Math.min(
-        lineListMaxHeight,
-        this.gameState.lines.length * 70 + 20,
+    if (mobile) {
+      this.addStationButton.position.set(margin + 66, 110);
+      this.removeStationButton.position.set(margin + 182, 110);
+      this.addLineButton.position.set(margin + 288, 110);
+      this.completeLineButton.position.set(width - margin - 55, 208);
+      this.startSimulationButton.position.set(width / 2, 208);
+      const modes = [
+        this.showDefaultButton,
+        this.showResidentialButton,
+        this.showOfficeButton,
+        this.showBothButton,
+      ];
+      const modeWidth = (width - margin * 2 - 20) / 4;
+      modes.forEach((button, index) => {
+        button.width = modeWidth;
+        button.position.set(margin + modeWidth / 2 + index * modeWidth, 158);
+      });
+      let column = 0;
+      let row = 0;
+      for (const button of this.colorButtons.values()) {
+        button.width = (width - margin * 2 - 28) / 6;
+        button.height = 44;
+        button.position.set(
+          margin + 16 + button.width / 2 + column * (button.width + 4),
+          248 + row * 48,
+        );
+        column++;
+        if (column === 6) {
+          column = 0;
+          row++;
+        }
+      }
+      this.addStationButton.width = 108;
+      this.removeStationButton.width = 108;
+      this.addLineButton.width = 88;
+    } else {
+      this.addStationButton.position.set(margin + 68, 118);
+      this.removeStationButton.position.set(margin + 190, 118);
+      this.addLineButton.position.set(margin + 304, 118);
+      this.completeLineButton.position.set(margin + 412, 118);
+      const modes = [
+        this.showDefaultButton,
+        this.showResidentialButton,
+        this.showOfficeButton,
+        this.showBothButton,
+      ];
+      let modeX = width - margin - 42;
+      for (const button of [...modes].reverse()) {
+        button.position.set(modeX, 118);
+        modeX -= button.width + 8;
+      }
+      let colorX = margin + 42;
+      this.colorButtons.forEach((button) => {
+        button.position.set(colorX, 164);
+        colorX += 84;
+      });
+      this.startSimulationButton.position.set(
+        width - margin - this.startSimulationButton.width / 2,
+        164,
       );
-      this.lineListBackground.roundRect(0, 0, lineListWidth, lineListHeight, 8);
-      this.lineListBackground.fill({ color: 0x222222, alpha: 0.8 });
-      this.lineListBackground.stroke({ color: 0x444444, width: 2 });
     }
 
-    // Map display - adjust to make room for line list on the left
-    const mapStartY = 190;
-    const mapBottomMargin = 10;
-    const mapLeftMargin = lineListWidth + 40; // Space for line list
+    const lineListVisible = !!this.gameState?.lines.length;
+    const lineListX = margin;
+    const lineListY = mobile ? height - 176 : 198;
+    const lineListWidth = mobile ? width - margin * 2 : 270;
+    const lineListHeight = mobile
+      ? 146
+      : Math.min(height - lineListY - 28, 380);
+    this.lineListContainer.position.set(lineListX, lineListY);
+    this.lineListContainer.visible = lineListVisible;
+    this.lineListBackground.clear();
+    if (lineListVisible) {
+      this.lineListBackground.roundRect(
+        0,
+        0,
+        lineListWidth,
+        lineListHeight,
+        16,
+      );
+      this.lineListBackground.fill({ color: UI.surface, alpha: 0.96 });
+      this.lineListBackground.stroke({ color: UI.border, width: 1 });
+    }
 
-    const availableHeight = height - mapStartY - mapBottomMargin;
-    const availableWidth = width - mapLeftMargin - 20;
-
-    const mapWidth = this.mapRenderer.getMapWidth();
-    const mapHeight = this.mapRenderer.getMapHeight();
-    const scaleX = availableWidth / mapWidth;
-    const scaleY = availableHeight / mapHeight;
-    const maxScale = 3;
-    const mapScale = Math.min(maxScale, scaleX, scaleY);
-
-    this.mapContainer.scale.set(mapScale);
-    this.mapContainer.x =
-      mapLeftMargin + (availableWidth - mapWidth * mapScale) / 2;
-    this.mapContainer.y = mapStartY;
-
-    // Footer
+    const mapTop = mobile ? 246 : 194;
+    const mapBottom = mobile && lineListVisible ? lineListHeight + 42 : 28;
+    const availableWidth =
+      width - margin * 2 - (mobile || !lineListVisible ? 0 : 290);
+    const availableHeight = Math.max(120, height - mapTop - mapBottom);
+    const mapLeft = mobile || !lineListVisible ? margin : margin + 290;
+    this.mapContainer.position.set(mapLeft, mapTop);
+    this.worldRenderer.resize(availableWidth, availableHeight);
+    this.updateLineList();
     this.footer.resize(width, height);
   }
 
@@ -1352,11 +1078,4 @@ export class MetroBuildingScreen extends Container {
 
   /** Handle window focus */
   public focus() {}
-
-  /**
-   * Get the current game state
-   */
-  public getGameState(): GameState {
-    return this.gameState;
-  }
 }

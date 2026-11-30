@@ -13,6 +13,7 @@ import {
 } from "../models/Station";
 import { deductStationCost } from "../simulation/Economics";
 import { saveGameState } from "../models/GameState";
+import { STATION_BUILD_COST } from "../config";
 
 export interface ValidationResult {
   valid: boolean;
@@ -189,8 +190,37 @@ export class StationManager {
       };
     }
 
-    // Remove station
+    const removedPassengerIds = new Set(
+      this.state.stations[index].passengers.map((passenger) => passenger.id),
+    );
+    this.state.passengers = this.state.passengers.filter(
+      (passenger) =>
+        passenger.sourceStationId !== stationId &&
+        passenger.destinationStationId !== stationId &&
+        passenger.currentStationId !== stationId &&
+        !removedPassengerIds.has(passenger.id),
+    );
+    for (const station of this.state.stations) {
+      station.passengers = station.passengers.filter(
+        (passenger) =>
+          passenger.sourceStationId !== stationId &&
+          passenger.destinationStationId !== stationId &&
+          passenger.currentStationId !== stationId,
+      );
+    }
+    for (const line of this.state.lines) {
+      for (const train of line.trains) {
+        train.passengers = (train.passengers ?? []).filter(
+          (passenger) =>
+            passenger.sourceStationId !== stationId &&
+            passenger.destinationStationId !== stationId &&
+            passenger.currentStationId !== stationId,
+        );
+      }
+    }
+
     this.state.stations.splice(index, 1);
+    this.state.money += STATION_BUILD_COST;
     saveGameState(this.state);
 
     return { success: true };

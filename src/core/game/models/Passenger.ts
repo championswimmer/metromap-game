@@ -20,9 +20,13 @@ export function createPassenger(
   sourceId: string,
   destinationId: string,
   spawnTime: number,
+  randomSuffix?: number,
 ): Passenger {
   return {
-    id: `p-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+    id:
+      randomSuffix === undefined
+        ? `p-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+        : `p-${spawnTime}-${Math.floor(randomSuffix * 0xffffffff)}`,
     sourceStationId: sourceId,
     destinationStationId: destinationId,
     spawnTime,

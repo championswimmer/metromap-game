@@ -1,21 +1,13 @@
-/**
- * Station Detail Popup
- * Shows aggregated passenger information for a specific station
- */
+import { animate } from "motion";
+import { BlurFilter, Container, Graphics, Sprite, Texture } from "pixi.js";
 
-import { Container, Graphics, Sprite, Text, Texture } from "pixi.js";
-import type { Station } from "@core/game/models/Station";
-import { Label } from "@rendering/components/Label";
-import { RoundedBox } from "@rendering/components/RoundedBox";
-import { FlatButton } from "@rendering/components/FlatButton";
 import { engine } from "@app/getEngine";
+import type { Station } from "@core/game/models/Station";
+import { FlatButton } from "@rendering/components/FlatButton";
+import { Label } from "@rendering/components/Label";
+import { Panel } from "@rendering/components/Panel";
+import { isMobile, UI } from "@rendering/ui/theme";
 
-interface DestinationData {
-  stationId: string;
-  count: number;
-}
-
-// Store the current station to display (set before showing popup)
 let currentStation: Station | null = null;
 let allStations: Station[] = [];
 
@@ -28,248 +20,150 @@ export function setStationForPopup(
 }
 
 export class StationDetailPopup extends Container {
-  private bg: Sprite;
-  private panel: Container;
-  private panelBase: RoundedBox;
-  private title: Text;
-  private closeButton: FlatButton;
-  private tableContainer: Container;
-
+  private readonly bg = new Sprite(Texture.WHITE);
+  private readonly panel = new Container();
+  private readonly base = new Panel({ color: UI.surface, radius: 22 });
+  private readonly eyebrow = new Label({
+    text: "STATION DETAILS",
+    style: { fill: UI.primary, fontSize: 11, fontWeight: "700" },
+  });
+  private readonly title = new Label({
+    text: "",
+    style: { fill: UI.text, fontSize: 30, fontWeight: "700" },
+  });
+  private readonly subtitle = new Label({
+    text: "",
+    style: { fill: UI.textMuted, fontSize: 14 },
+  });
+  private readonly rows = new Container();
+  private readonly closeButton = new FlatButton({
+    text: "Done",
+    width: 260,
+    height: 48,
+    backgroundColor: UI.primaryDark,
+  });
   private station: Station;
+  private panelWidth = 500;
+  private panelHeight = 460;
 
   constructor() {
     super();
-
-    // Get station from global reference
-    if (!currentStation) {
-      throw new Error("Station not set for popup");
-    }
+    if (!currentStation) throw new Error("Station not set for popup");
     this.station = currentStation;
-
-    // Semi-transparent background
-    this.bg = new Sprite(Texture.WHITE);
-    this.bg.tint = 0x000000;
-    this.bg.alpha = 0.7;
-    this.bg.interactive = true;
+    this.bg.tint = UI.background;
+    this.bg.eventMode = "static";
     this.bg.on("pointertap", () => this.close());
-    this.addChild(this.bg);
-
-    // Panel container
-    this.panel = new Container();
-    this.addChild(this.panel);
-
-    // Panel background
-    this.panelBase = new RoundedBox({
-      width: 500,
-      height: 400,
-      color: 0x2c3e50,
-    });
-    this.panel.addChild(this.panelBase);
-
-    // Title
-    this.title = new Label({
-      text: `Station ${this.station.label}`,
-      style: {
-        fill: 0xffffff,
-        fontSize: 32,
-        fontWeight: "bold",
-      },
-    });
-    this.title.anchor.set(0.5);
-    this.title.y = -this.panelBase.boxHeight * 0.5 + 40;
-    this.panel.addChild(this.title);
-
-    // Subtitle - total waiting
-    const totalWaiting = this.station.passengers.length;
-    const subtitle = new Label({
-      text: `${totalWaiting} passenger${totalWaiting !== 1 ? "s" : ""} waiting`,
-      style: {
-        fill: 0xaaaaaa,
-        fontSize: 18,
-      },
-    });
-    subtitle.anchor.set(0.5);
-    subtitle.y = -this.panelBase.boxHeight * 0.5 + 75;
-    this.panel.addChild(subtitle);
-
-    // Table container
-    this.tableContainer = new Container();
-    this.tableContainer.y = -this.panelBase.boxHeight * 0.5 + 110;
-    this.panel.addChild(this.tableContainer);
-
-    this.renderTable();
-
-    // Close button
-    this.closeButton = new FlatButton({
-      text: "Close",
-      width: 120,
-      height: 45,
-      fontSize: 18,
-      backgroundColor: 0x3498db,
-    });
-    this.closeButton.y = this.panelBase.boxHeight * 0.5 - 60;
+    this.addChild(this.bg, this.panel);
+    this.panel.addChild(
+      this.base,
+      this.eyebrow,
+      this.title,
+      this.subtitle,
+      this.rows,
+      this.closeButton,
+    );
+    this.title.text = `Station ${this.station.label}`;
+    const count = this.station.passengers.length;
+    this.subtitle.text = `${count} passenger${count === 1 ? "" : "s"} waiting`;
     this.closeButton.onPress.connect(() => this.close());
-    this.panel.addChild(this.closeButton);
+    this.layoutContent();
   }
 
-  /**
-   * Render the destination table
-   */
-  private renderTable(): void {
-    // Aggregate passengers by destination
-    const destinationMap = new Map<string, number>();
+  private layoutContent(): void {
+    this.eyebrow.y = -this.panelHeight / 2 + 28;
+    this.title.y = -this.panelHeight / 2 + 62;
+    this.subtitle.y = -this.panelHeight / 2 + 93;
+    this.rows.position.set(0, -this.panelHeight / 2 + 124);
+    this.closeButton.position.set(0, this.panelHeight / 2 - 38);
+    this.closeButton.width = this.panelWidth - 48;
+    this.renderRows();
+  }
 
+  private renderRows(): void {
+    this.rows.removeChildren().forEach((child) => child.destroy());
+    const counts = new Map<string, number>();
     for (const passenger of this.station.passengers) {
-      const dest = passenger.destinationStationId;
-      destinationMap.set(dest, (destinationMap.get(dest) || 0) + 1);
+      counts.set(
+        passenger.destinationStationId,
+        (counts.get(passenger.destinationStationId) ?? 0) + 1,
+      );
     }
-
-    // Convert to sorted array
-    const destinations: DestinationData[] = Array.from(
-      destinationMap.entries(),
-    ).map(([stationId, count]) => ({ stationId, count }));
-
-    // Sort by count (descending)
-    destinations.sort((a, b) => b.count - a.count);
-
-    // Render table header
-    const headerY = 0;
-    const headerBg = new Graphics();
-    headerBg.rect(-220, headerY, 440, 35);
-    headerBg.fill(0x34495e);
-    this.tableContainer.addChild(headerBg);
-
-    const destHeader = new Label({
-      text: "Destination",
-      style: {
-        fill: 0xffffff,
-        fontSize: 16,
-        fontWeight: "bold",
-      },
-    });
-    destHeader.anchor.set(0, 0.5);
-    destHeader.position.set(-210, headerY + 17);
-    this.tableContainer.addChild(destHeader);
-
-    const countHeader = new Label({
-      text: "Passengers",
-      style: {
-        fill: 0xffffff,
-        fontSize: 16,
-        fontWeight: "bold",
-      },
-    });
-    countHeader.anchor.set(1, 0.5);
-    countHeader.position.set(210, headerY + 17);
-    this.tableContainer.addChild(countHeader);
-
-    // Render rows
-    let rowY = headerY + 35;
-    const maxRows = 8; // Limit visible rows
-    const visibleDestinations = destinations.slice(0, maxRows);
-
-    for (let i = 0; i < visibleDestinations.length; i++) {
-      const dest = visibleDestinations[i];
-
-      // Find the station to get its label
-      const destStation = allStations.find((s) => s.id === dest.stationId);
-      const destLabel = destStation
-        ? `Station ${dest.stationId} (${destStation.label})`
-        : `Station ${dest.stationId}`;
-
-      // Alternating row background
-      const rowBg = new Graphics();
-      rowBg.rect(-220, rowY, 440, 30);
-      rowBg.fill(i % 2 === 0 ? 0x2c3e50 : 0x34495e);
-      this.tableContainer.addChild(rowBg);
-
-      // Destination label
-      const destLabelText = new Label({
-        text: destLabel,
-        style: {
-          fill: 0xecf0f1,
-          fontSize: 14,
-        },
-      });
-      destLabelText.anchor.set(0, 0.5);
-      destLabelText.position.set(-210, rowY + 15);
-      this.tableContainer.addChild(destLabelText);
-
-      // Count label
-      const countLabel = new Label({
-        text: dest.count.toString(),
-        style: {
-          fill: 0x3498db,
-          fontSize: 14,
-          fontWeight: "bold",
-        },
-      });
-      countLabel.anchor.set(1, 0.5);
-      countLabel.position.set(210, rowY + 15);
-      this.tableContainer.addChild(countLabel);
-
-      rowY += 30;
-    }
-
-    // Show "and X more" if there are hidden rows
-    if (destinations.length > maxRows) {
-      const remaining = destinations.length - maxRows;
-      const moreLabel = new Label({
-        text: `... and ${remaining} more destination${remaining !== 1 ? "s" : ""}`,
-        style: {
-          fill: 0x95a5a6,
-          fontSize: 12,
-          fontStyle: "italic",
-        },
-      });
-      moreLabel.anchor.set(0.5, 0);
-      moreLabel.position.set(0, rowY + 5);
-      this.tableContainer.addChild(moreLabel);
-    }
-
-    // Show empty state if no passengers
+    const destinations = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     if (destinations.length === 0) {
-      const emptyLabel = new Label({
-        text: "No passengers waiting",
-        style: {
-          fill: 0x7f8c8d,
-          fontSize: 16,
-          fontStyle: "italic",
-        },
+      const empty = new Label({
+        text: "No waiting destinations",
+        style: { fill: UI.textMuted, fontSize: 15 },
       });
-      emptyLabel.anchor.set(0.5, 0);
-      emptyLabel.position.set(0, 20);
-      this.tableContainer.addChild(emptyLabel);
+      empty.y = 54;
+      this.rows.addChild(empty);
+      return;
+    }
+
+    const maxRows = Math.max(3, Math.floor((this.panelHeight - 206) / 48));
+    destinations.slice(0, maxRows).forEach(([stationId, count], index) => {
+      const station = allStations.find((item) => item.id === stationId);
+      const card = new Graphics();
+      card.roundRect(
+        -this.panelWidth / 2 + 24,
+        index * 48,
+        this.panelWidth - 48,
+        40,
+        10,
+      );
+      card.fill({ color: UI.surfaceRaised, alpha: 0.92 });
+      const destination = new Label({
+        text: `To ${station?.label ?? stationId}`,
+        style: { fill: UI.text, fontSize: 14 },
+      });
+      destination.anchor.set(0, 0.5);
+      destination.position.set(-this.panelWidth / 2 + 40, index * 48 + 20);
+      const passengers = new Label({
+        text: `${count}`,
+        style: { fill: UI.primary, fontSize: 16, fontWeight: "700" },
+      });
+      passengers.anchor.set(1, 0.5);
+      passengers.position.set(this.panelWidth / 2 - 40, index * 48 + 20);
+      this.rows.addChild(card, destination, passengers);
+    });
+    if (destinations.length > maxRows) {
+      const more = new Label({
+        text: `+ ${destinations.length - maxRows} more destinations`,
+        style: { fill: UI.textMuted, fontSize: 12 },
+      });
+      more.y = maxRows * 48 + 4;
+      this.rows.addChild(more);
     }
   }
 
-  /**
-   * Close the popup
-   */
   private close(): void {
-    engine().navigation.dismissPopup();
+    void engine().navigation.dismissPopup();
   }
 
-  /**
-   * Called when the popup is shown
-   */
-  public async show(): Promise<void> {
-    this.resize();
-  }
-
-  /**
-   * Resize handler
-   */
-  public resize(): void {
-    const width = engine().renderer.width;
-    const height = engine().renderer.height;
-
-    // Background fills the screen
+  public resize(width: number, height: number): void {
+    const mobile = isMobile(width);
+    this.panelWidth = Math.min(mobile ? width - 24 : 500, width - 24);
+    this.panelHeight = Math.min(mobile ? 520 : 460, height - 32);
     this.bg.width = width;
     this.bg.height = height;
+    this.panel.position.set(width / 2, height / 2);
+    this.base.setSize(this.panelWidth, this.panelHeight);
+    this.base.position.set(-this.panelWidth / 2, -this.panelHeight / 2);
+    this.layoutContent();
+  }
 
-    // Center the panel
-    this.panel.x = width / 2;
-    this.panel.y = height / 2;
+  public async show(): Promise<void> {
+    const screen = engine().navigation.currentScreen;
+    if (screen) screen.filters = [new BlurFilter({ strength: 7 })];
+    this.bg.alpha = 0;
+    this.panel.alpha = 0;
+    animate(this.bg, { alpha: 0.82 }, { duration: 0.18 });
+    await animate(this.panel, { alpha: 1 }, { duration: 0.22 });
+  }
+
+  public async hide(): Promise<void> {
+    const screen = engine().navigation.currentScreen;
+    if (screen) screen.filters = [];
+    animate(this.bg, { alpha: 0 }, { duration: 0.15 });
+    await animate(this.panel, { alpha: 0 }, { duration: 0.15 });
   }
 }

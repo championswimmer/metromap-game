@@ -6,6 +6,7 @@
  */
 
 import type { MapGrid, GameState } from "../game/models";
+import type { MetroLine } from "../game/models/MetroLine";
 import type { VisualizationMode, Vector2 } from "./types";
 
 /**
@@ -64,7 +65,7 @@ export interface IRenderer {
   renderStations(stations: RenderableStation[]): void;
   renderLines(lines: RenderableLine[], tempLine?: RenderableLine | null): void;
   renderTrains(trains: RenderableTrain[]): void;
-  renderMetro(state: GameState): void;
+  renderMetro(state: Readonly<GameState>, tempLine?: MetroLine | null): void;
 
   // Interaction callbacks
   onMapClick(callback: MapClickCallback): void;
@@ -79,6 +80,7 @@ export interface IRenderer {
   screenToVertex(screenX: number, screenY: number): Vector2;
   vertexToScreen(vertexX: number, vertexY: number): Vector2;
   clear(): void;
+  resize(width: number, height: number): void;
 }
 
 /**

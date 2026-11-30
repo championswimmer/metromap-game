@@ -1,173 +1,108 @@
 import type { Ticker } from "pixi.js";
-import { Assets, BigPool, Container } from "pixi.js";
+import { Assets, Container } from "pixi.js";
 
 import type { CreationEngine } from "../engine";
 
-/** Interface for app screens */
-interface AppScreen extends Container {
-  /** Show the screen */
+export interface AppScreen extends Container {
   show?(): Promise<void>;
-  /** Hide the screen */
   hide?(): Promise<void>;
-  /** Pause the screen */
   pause?(): Promise<void>;
-  /** Resume the screen */
   resume?(): Promise<void>;
-  /** Prepare screen, before showing */
-  prepare?(): void;
-  /** Reset screen, after hidden */
+  prepare?(): Promise<void> | void;
   reset?(): void;
-  /** Update the screen, passing delta time/step */
   update?(time: Ticker): void;
-  /** Resize the screen */
   resize?(width: number, height: number): void;
-  /** Blur the screen */
   blur?(): void;
-  /** Focus the screen */
   focus?(): void;
-  /** Method to react on assets loading progress */
   onLoad?: (progress: number) => void;
 }
 
-/** Interface for app screens constructors */
-interface AppScreenConstructor {
+export interface AppScreenConstructor {
   new (): AppScreen;
-  /** List of assets bundles required by the screen */
   assetBundles?: string[];
 }
 
+export type AppScreenFactory = (() => AppScreen) & {
+  assetBundles?: string[];
+};
+export type AppScreenSource = AppScreenConstructor | AppScreenFactory;
+
 export class Navigation {
-  /** Reference to the main application */
   public app!: CreationEngine;
-
-  /** Container for screens */
-  public container = new Container();
-
-  /** Application width */
+  public readonly container = new Container();
   public width = 0;
-
-  /** Application height */
   public height = 0;
-
-  /** Constant background view for all screens */
   public background?: AppScreen;
-
-  /** Current screen being displayed */
   public currentScreen?: AppScreen;
-
-  /** Current popup being displayed */
   public currentPopup?: AppScreen;
 
-  public init(app: CreationEngine) {
+  private transitionQueue: Promise<void> = Promise.resolve();
+
+  public init(app: CreationEngine): void {
     this.app = app;
   }
 
-  /** Set the  default load screen */
-  public setBackground(ctor: AppScreenConstructor) {
-    this.background = new ctor();
-    this.addAndShowScreen(this.background);
+  public setBackground(source: AppScreenSource): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.background) {
+        await this.hideAndRemoveScreen(this.background);
+      }
+      this.background = this.createScreen(source);
+      await this.addAndShowScreen(this.background);
+    });
   }
 
-  /** Add screen to the stage, link update & resize functions */
-  private async addAndShowScreen(screen: AppScreen) {
-    // Add navigation container to stage if it does not have a parent yet
-    if (!this.container.parent) {
-      this.app.stage.addChild(this.container);
-    }
+  public showScreen(source: AppScreenSource): Promise<void> {
+    return this.enqueue(async () => {
+      const bundles = source.assetBundles;
+      if (bundles?.length) {
+        await Assets.loadBundle(bundles, (progress) => {
+          this.currentScreen?.onLoad?.(progress * 100);
+        });
+      }
+      this.currentScreen?.onLoad?.(100);
 
-    // Add screen to stage
-    this.container.addChild(screen);
+      const previous = this.currentScreen;
+      const next = this.createScreen(source);
+      this.currentScreen = next;
 
-    // Setup things and pre-organise screen before showing
-    if (screen.prepare) {
-      screen.prepare();
-    }
-
-    // Add screen's resize handler, if available
-    if (screen.resize) {
-      // Trigger a first resize
-      screen.resize(this.width, this.height);
-    }
-
-    // Add update function if available
-    if (screen.update) {
-      this.app.ticker.add(screen.update, screen);
-    }
-
-    // Show the new screen
-    if (screen.show) {
-      screen.interactiveChildren = false;
-      await screen.show();
-      screen.interactiveChildren = true;
-    }
+      if (previous) {
+        await this.hideAndRemoveScreen(previous);
+      }
+      await this.addAndShowScreen(next);
+    });
   }
 
-  /** Remove screen from the stage, unlink update & resize functions */
-  private async hideAndRemoveScreen(screen: AppScreen) {
-    // Prevent interaction in the screen
-    screen.interactiveChildren = false;
+  public presentPopup(source: AppScreenSource): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.currentScreen) this.currentScreen.interactiveChildren = false;
+      await this.currentScreen?.pause?.();
 
-    // Hide screen if method is available
-    if (screen.hide) {
-      await screen.hide();
-    }
+      if (this.currentPopup) {
+        await this.hideAndRemoveScreen(this.currentPopup);
+      }
 
-    // Unlink update function if method is available
-    if (screen.update) {
-      this.app.ticker.remove(screen.update, screen);
-    }
-
-    // Remove screen from its parent (usually app.stage, if not changed)
-    if (screen.parent) {
-      screen.parent.removeChild(screen);
-    }
-
-    // Clean up the screen so that instance can be reused again later
-    if (screen.reset) {
-      screen.reset();
-    }
+      this.currentPopup = this.createScreen(source);
+      await this.addAndShowScreen(this.currentPopup);
+    });
   }
 
-  /**
-   * Hide current screen (if there is one) and present a new screen.
-   * Any class that matches AppScreen interface can be used here.
-   */
-  public async showScreen(ctor: AppScreenConstructor) {
-    // Block interactivity in current screen
-    if (this.currentScreen) {
-      this.currentScreen.interactiveChildren = false;
-    }
+  public dismissPopup(): Promise<void> {
+    return this.enqueue(async () => {
+      if (!this.currentPopup) return;
 
-    // Load assets for the new screen, if available
-    if (ctor.assetBundles) {
-      // Load all assets required by this new screen
-      await Assets.loadBundle(ctor.assetBundles, (progress) => {
-        if (this.currentScreen?.onLoad) {
-          this.currentScreen.onLoad(progress * 100);
-        }
-      });
-    }
+      const popup = this.currentPopup;
+      this.currentPopup = undefined;
+      await this.hideAndRemoveScreen(popup);
 
-    if (this.currentScreen?.onLoad) {
-      this.currentScreen.onLoad(100);
-    }
-
-    // If there is a screen already created, hide and destroy it
-    if (this.currentScreen) {
-      await this.hideAndRemoveScreen(this.currentScreen);
-    }
-
-    // Create the new screen and add that to the stage
-    this.currentScreen = BigPool.get(ctor);
-    await this.addAndShowScreen(this.currentScreen);
+      if (this.currentScreen) {
+        this.currentScreen.interactiveChildren = true;
+        await this.currentScreen.resume?.();
+      }
+    });
   }
 
-  /**
-   * Resize screens
-   * @param width Viewport width
-   * @param height Viewport height
-   */
-  public resize(width: number, height: number) {
+  public resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
     this.currentScreen?.resize?.(width, height);
@@ -175,52 +110,93 @@ export class Navigation {
     this.background?.resize?.(width, height);
   }
 
-  /**
-   * Show up a popup over current screen
-   */
-  public async presentPopup(ctor: AppScreenConstructor) {
-    if (this.currentScreen) {
-      this.currentScreen.interactiveChildren = false;
-      await this.currentScreen.pause?.();
-    }
-
-    if (this.currentPopup) {
-      await this.hideAndRemoveScreen(this.currentPopup);
-    }
-
-    this.currentPopup = new ctor();
-    await this.addAndShowScreen(this.currentPopup);
-  }
-
-  /**
-   * Dismiss current popup, if there is one
-   */
-  public async dismissPopup() {
-    if (!this.currentPopup) return;
-    const popup = this.currentPopup;
-    this.currentPopup = undefined;
-    await this.hideAndRemoveScreen(popup);
-    if (this.currentScreen) {
-      this.currentScreen.interactiveChildren = true;
-      this.currentScreen.resume?.();
-    }
-  }
-
-  /**
-   * Blur screens when lose focus
-   */
-  public blur() {
+  public blur(): void {
     this.currentScreen?.blur?.();
     this.currentPopup?.blur?.();
     this.background?.blur?.();
   }
 
-  /**
-   * Focus screens
-   */
-  public focus() {
+  public focus(): void {
     this.currentScreen?.focus?.();
     this.currentPopup?.focus?.();
     this.background?.focus?.();
+  }
+
+  public async destroy(): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.currentPopup) await this.hideAndRemoveScreen(this.currentPopup);
+      if (this.currentScreen)
+        await this.hideAndRemoveScreen(this.currentScreen);
+      if (this.background) await this.hideAndRemoveScreen(this.background);
+      this.currentPopup = undefined;
+      this.currentScreen = undefined;
+      this.background = undefined;
+      this.container.destroy({ children: true });
+    });
+  }
+
+  public dispose(): void {
+    const screens = [
+      this.currentPopup,
+      this.currentScreen,
+      this.background,
+    ].filter((screen): screen is AppScreen => !!screen);
+    for (const screen of new Set(screens)) {
+      if (screen.update) this.app.ticker.remove(screen.update, screen);
+      screen.removeFromParent();
+      screen.reset?.();
+      screen.destroy({ children: true });
+    }
+    this.currentPopup = undefined;
+    this.currentScreen = undefined;
+    this.background = undefined;
+    this.container.destroy({ children: true });
+  }
+
+  private enqueue(operation: () => Promise<void>): Promise<void> {
+    const queued = this.transitionQueue.catch(() => undefined).then(operation);
+    this.transitionQueue = queued;
+    return queued;
+  }
+
+  private createScreen(source: AppScreenSource): AppScreen {
+    if (source.prototype instanceof Container) {
+      return new (source as AppScreenConstructor)();
+    }
+    return (source as AppScreenFactory)();
+  }
+
+  private async addAndShowScreen(screen: AppScreen): Promise<void> {
+    if (!this.container.parent) {
+      this.app.stage.addChild(this.container);
+    }
+    this.container.addChild(screen);
+    await screen.prepare?.();
+    screen.resize?.(this.width, this.height);
+
+    if (screen.update) {
+      this.app.ticker.add(screen.update, screen);
+    }
+
+    if (screen.show) {
+      screen.interactiveChildren = false;
+      try {
+        await screen.show();
+      } finally {
+        if (!screen.destroyed) screen.interactiveChildren = true;
+      }
+    }
+  }
+
+  private async hideAndRemoveScreen(screen: AppScreen): Promise<void> {
+    screen.interactiveChildren = false;
+    await screen.hide?.();
+
+    if (screen.update) {
+      this.app.ticker.remove(screen.update, screen);
+    }
+    screen.removeFromParent();
+    screen.reset?.();
+    screen.destroy({ children: true });
   }
 }

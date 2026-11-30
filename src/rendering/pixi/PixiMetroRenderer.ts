@@ -27,9 +27,11 @@ export const STATION_RADIUS = TILE_SIZE * 0.5;
 export const STATION_COLOR = 0xffffff;
 export const STATION_BORDER_COLOR = 0x000000;
 export const STATION_BORDER_WIDTH = 2;
-export const LINE_WIDTH = 4;
+export const LINE_WIDTH = 4.5;
 export const LINE_OFFSET = 4; // Offset for parallel lines
 export const TRAIN_HEIGHT = 8;
+export const MAX_PASSENGER_DOTS_PER_STATION = 24;
+export const MAX_PASSENGER_DOTS = 480;
 
 /**
  * Information about lines sharing a segment
@@ -41,14 +43,22 @@ interface SegmentSharingInfo {
 
 export class PixiMetroRenderer extends Container {
   public linesLayer: Graphics;
-  public trainsLayer: Graphics;
+  public trainsLayer: Container;
   public stationsLayer: Graphics;
+  public passengerLayer: Graphics;
   public labelsLayer: Container;
   public stationHitAreasLayer: Container;
 
   private stationPassengerCountCache = new Map<string, Text>();
   private stationNameLabelCache = new Map<string, Text>();
   private stationHitAreaCache = new Map<string, Graphics>();
+  private trainGraphicsCache = new Map<
+    string,
+    { graphic: Graphics; styleSignature: string }
+  >();
+  private stationGeometrySignature = "";
+  private lineGeometrySignature = "";
+  private passengerAnimationTime = 0;
   public onStationClick?: (station: Station) => void;
 
   constructor() {
@@ -58,11 +68,15 @@ export class PixiMetroRenderer extends Container {
     this.linesLayer = new Graphics();
     this.addChild(this.linesLayer);
 
-    this.trainsLayer = new Graphics();
+    this.trainsLayer = new Container();
     this.addChild(this.trainsLayer);
 
     this.stationsLayer = new Graphics();
+    this.stationsLayer.cacheAsTexture({ resolution: 2, antialias: true });
     this.addChild(this.stationsLayer);
+
+    this.passengerLayer = new Graphics();
+    this.addChild(this.passengerLayer);
 
     this.labelsLayer = new Container();
     this.addChild(this.labelsLayer);
@@ -70,33 +84,49 @@ export class PixiMetroRenderer extends Container {
     // Interactive layer on top for station clicks
     this.stationHitAreasLayer = new Container();
     this.addChild(this.stationHitAreasLayer);
+    this.linesLayer.cacheAsTexture({ resolution: 2, antialias: true });
   }
 
   /**
    * Render all stations
    */
   public renderStations(stations: Station[]): void {
-    this.stationsLayer.clear();
+    const signature = stations
+      .map(
+        (station) =>
+          `${station.id}:${station.vertexX}:${station.vertexY}:${station.label}`,
+      )
+      .join("|");
 
-    for (const station of stations) {
-      const px = station.vertexX * TILE_SIZE;
-      const py = station.vertexY * TILE_SIZE;
+    if (signature !== this.stationGeometrySignature) {
+      this.stationGeometrySignature = signature;
+      this.stationsLayer.clear();
 
-      // Draw station circle
-      this.stationsLayer.circle(px, py, STATION_RADIUS);
-      this.stationsLayer.fill(STATION_COLOR);
+      for (const station of stations) {
+        const px = station.vertexX * TILE_SIZE;
+        const py = station.vertexY * TILE_SIZE;
 
-      // Draw border
-      this.stationsLayer.circle(px, py, STATION_RADIUS);
-      this.stationsLayer.stroke({
-        width: STATION_BORDER_WIDTH,
-        color: STATION_BORDER_COLOR,
-      });
+        this.stationsLayer
+          .circle(px + 1.25, py + 1.75, STATION_RADIUS + 0.5)
+          .fill({ color: 0x233a3d, alpha: 0.18 });
+        this.stationsLayer
+          .circle(px, py, STATION_RADIUS)
+          .fill(STATION_COLOR)
+          .stroke({
+            width: STATION_BORDER_WIDTH,
+            color: STATION_BORDER_COLOR,
+          });
+        this.stationsLayer
+          .circle(px, py, STATION_RADIUS - 3.5)
+          .stroke({ width: 1.25, color: 0xd0d8d5, alpha: 0.9 });
+      }
+      this.stationsLayer.updateCacheTexture();
+      this.renderStationNameLabels(stations);
+      this.renderStationHitAreas(stations);
     }
 
     this.renderStationLabels(stations);
-    this.renderStationNameLabels(stations);
-    this.renderStationHitAreas(stations);
+    this.renderPassengerDots(stations);
   }
 
   /**
@@ -226,6 +256,43 @@ export class PixiMetroRenderer extends Container {
     }
   }
 
+  private renderPassengerDots(stations: Station[]): void {
+    this.passengerLayer.clear();
+
+    let remaining = MAX_PASSENGER_DOTS;
+    for (const station of stations) {
+      const count = Math.min(
+        station.passengers.length,
+        MAX_PASSENGER_DOTS_PER_STATION,
+        remaining,
+      );
+      const px = station.vertexX * TILE_SIZE;
+      const py = station.vertexY * TILE_SIZE;
+      const stationHash = this.hashText(station.id);
+
+      for (let index = 0; index < count; index++) {
+        const ring = Math.floor(index / 8);
+        const angle =
+          stationHash * 0.000001 +
+          (index % 8) * (Math.PI / 4) +
+          ring * 0.29 +
+          this.passengerAnimationTime * 0.00042 * (ring % 2 === 0 ? 1 : -1);
+        const radius =
+          STATION_RADIUS +
+          2.8 +
+          ring * 2.2 +
+          Math.sin(this.passengerAnimationTime * 0.003 + index) * 0.18;
+        const x = px + Math.cos(angle) * radius;
+        const y = py + Math.sin(angle) * radius;
+        this.passengerLayer
+          .ellipse(x, y, 1.05, 0.85)
+          .fill({ color: 0x101817, alpha: 0.9 });
+      }
+      remaining -= count;
+      if (remaining <= 0) break;
+    }
+  }
+
   /**
    * Render metro lines
    * @param lines - List of completed lines
@@ -237,6 +304,20 @@ export class PixiMetroRenderer extends Container {
     stations: Station[],
     tempLine?: MetroLine,
   ): void {
+    const signature =
+      stations
+        .map((station) => `${station.id}:${station.vertexX}:${station.vertexY}`)
+        .join("|") +
+      "#" +
+      lines
+        .map(
+          (line) =>
+            `${line.id}:${line.color}:${line.stationIds.join(",")}:${line.isLoop}`,
+        )
+        .join("|") +
+      `#temp:${tempLine?.color ?? ""}:${tempLine?.stationIds.join(",") ?? ""}`;
+    if (signature === this.lineGeometrySignature) return;
+    this.lineGeometrySignature = signature;
     this.linesLayer.clear();
 
     // Build the segment sharing map
@@ -251,16 +332,15 @@ export class PixiMetroRenderer extends Container {
     if (tempLine) {
       this.drawLine(tempLine, stations, lines.length, segmentMap, true);
     }
+    this.linesLayer.updateCacheTexture();
   }
 
   /**
    * Render trains
    */
   public renderTrains(lines: MetroLine[], stations: Station[]): void {
-    this.trainsLayer.clear();
-
-    // We need the sharing map to correctly position trains on offset lines
     const segmentMap = this.buildSegmentSharingMap(lines, stations);
+    const visibleTrainIds = new Set<string>();
 
     for (const line of lines) {
       if (!line.trains) continue;
@@ -271,98 +351,130 @@ export class PixiMetroRenderer extends Container {
       for (const train of line.trains) {
         if (!train.currentSegment) continue;
 
-        // Calculate position based on progress
         const pos = this.getTrainPosition(train, lineIndex, segmentMap);
         if (!pos) continue;
-
-        // Train dimensions
-        const h = TRAIN_HEIGHT;
-        const cos = Math.cos(pos.angle);
-        const sin = Math.sin(pos.angle);
-
-        // Shape definition (local coords, 0,0 is center)
-        // Body: Rect part length = 13.5
-        // Head: Triangle part length = 3
-        // Total Length: 16.5
-        // Centered around 0, so extends from -8.25 to 8.25
-
-        const tailX = -8.25;
-        const shoulderX = 5.25;
-        const tipX = 8.25;
-        const halfH = h / 2;
-
-        // Vertices for the single unified shape (pentagon)
-        // Order: Tail Top -> Shoulder Top -> Tip -> Shoulder Bottom -> Tail Bottom
-        const trainPoints = [
-          { x: tailX, y: -halfH },
-          { x: shoulderX, y: -halfH },
-          { x: tipX, y: 0 },
-          { x: shoulderX, y: halfH },
-          { x: tailX, y: halfH },
-        ];
-
-        // Transform and draw
-        const tPoints = trainPoints.map((p) => ({
-          x: pos.x + (p.x * cos - p.y * sin),
-          y: pos.y + (p.x * sin + p.y * cos),
-        }));
-
-        this.trainsLayer.poly(tPoints.flatMap((p) => [p.x, p.y]));
-        this.trainsLayer.fill(lineColor);
-        this.trainsLayer.stroke({ width: 1, color: 0x000000 });
-
-        // Draw passenger density bars (3-bar indicator like battery)
-        const passengerCount = train.passengers.length;
-
-        // Determine number of bars to fill (0-3)
-        let filledBars = 0;
-        if (passengerCount > 0) {
-          // 0-10 passengers: 1 bar, 11-20: 2 bars, 21-30: 3 bars
-          filledBars = Math.min(3, Math.ceil(passengerCount / 10));
-        }
-
-        // Draw 3 bars inside the rectangular body
-        // Bar dimensions (in local coords)
-        const barSpacing = 0.8; // Space between bars
-        const barWidth = 2.5; // Width of each bar
-        const barHeight = h - 2; // Height with small margin
-
-        // Position bars inside the body (avoiding the head)
-        // Body extends from tailX (-8.25) to shoulderX (5.25)
-        // We'll place 3 bars with equal spacing
-        const bodyLength = shoulderX - tailX;
-        const totalBarsWidth = 3 * barWidth + 2 * barSpacing;
-        const barStartX = tailX + (bodyLength - totalBarsWidth) / 2;
-
-        for (let i = 0; i < 3; i++) {
-          const barX = barStartX + i * (barWidth + barSpacing);
-          const barY = -barHeight / 2;
-
-          // Create bar rectangle points (4 corners)
-          const barPoints = [
-            { x: barX, y: barY },
-            { x: barX + barWidth, y: barY },
-            { x: barX + barWidth, y: barY + barHeight },
-            { x: barX, y: barY + barHeight },
-          ];
-
-          // Transform bar points
-          const tBarPoints = barPoints.map((p) => ({
-            x: pos.x + (p.x * cos - p.y * sin),
-            y: pos.y + (p.x * sin + p.y * cos),
-          }));
-
-          this.trainsLayer.poly(tBarPoints.flatMap((p) => [p.x, p.y]));
-
-          // Fill bar if within filled count
-          if (i < filledBars) {
-            this.trainsLayer.fill({ color: 0xffffff, alpha: 0.8 }); // White fill
-          } else {
-            this.trainsLayer.fill({ color: 0x000000, alpha: 0.3 }); // Dark empty
-          }
-        }
+        visibleTrainIds.add(train.id);
+        const graphic = this.getTrainGraphic(
+          train.id,
+          lineColor,
+          train.passengers.length / Math.max(1, train.capacity),
+        );
+        graphic.position.set(pos.x, pos.y);
+        graphic.rotation = pos.angle;
+        graphic.visible = true;
       }
     }
+    this.hideUnusedTrains(visibleTrainIds);
+  }
+
+  public renderTrainSnapshots(
+    trains: {
+      id: string;
+      lineId: string;
+      position: { x: number; y: number };
+      passengerCount: number;
+      capacity: number;
+      direction: 1 | -1;
+    }[],
+    colors: ReadonlyMap<string, number>,
+  ): void {
+    const visibleTrainIds = new Set<string>();
+    for (const train of trains) {
+      visibleTrainIds.add(train.id);
+      const graphic = this.getTrainGraphic(
+        train.id,
+        colors.get(train.lineId) ?? 0xffffff,
+        train.passengerCount / Math.max(1, train.capacity),
+      );
+      graphic.position.set(train.position.x, train.position.y);
+      graphic.rotation = train.direction === 1 ? 0 : Math.PI;
+      graphic.visible = true;
+    }
+    this.hideUnusedTrains(visibleTrainIds);
+  }
+
+  public advancePassengerAnimation(deltaMs: number): void {
+    this.passengerAnimationTime += Math.max(0, deltaMs);
+  }
+
+  public clear(): void {
+    this.linesLayer.clear();
+    this.trainGraphicsCache.forEach(({ graphic }) => graphic.destroy());
+    this.trainGraphicsCache.clear();
+    this.stationsLayer.clear();
+    this.passengerLayer.clear();
+    this.stationPassengerCountCache.forEach((label) => label.destroy());
+    this.stationNameLabelCache.forEach((label) => label.destroy());
+    this.stationHitAreaCache.forEach((hitArea) => hitArea.destroy());
+    this.stationPassengerCountCache.clear();
+    this.stationNameLabelCache.clear();
+    this.stationHitAreaCache.clear();
+    this.stationGeometrySignature = "";
+    this.lineGeometrySignature = "";
+    this.passengerAnimationTime = 0;
+  }
+
+  private getTrainGraphic(
+    id: string,
+    color: number,
+    passengerRatio: number,
+  ): Graphics {
+    const ratioBucket = Math.min(4, Math.ceil(Math.max(0, passengerRatio) * 4));
+    const styleSignature = `${color}:${ratioBucket}`;
+    let cached = this.trainGraphicsCache.get(id);
+
+    if (!cached) {
+      const graphic = new Graphics();
+      this.trainsLayer.addChild(graphic);
+      cached = { graphic, styleSignature: "" };
+      this.trainGraphicsCache.set(id, cached);
+    }
+
+    if (cached.styleSignature !== styleSignature) {
+      cached.styleSignature = styleSignature;
+      this.drawTrainGeometry(cached.graphic, color, ratioBucket / 4);
+    }
+    return cached.graphic;
+  }
+
+  private drawTrainGeometry(
+    graphic: Graphics,
+    color: number,
+    passengerRatio: number,
+  ): void {
+    graphic.clear();
+    graphic
+      .roundRect(-9, -5, 15, 10, 2.5)
+      .fill({ color: 0x1d3134, alpha: 0.18 });
+    graphic
+      .poly([-8.5, -4, 5, -4, 8.5, 0, 5, 4, -8.5, 4])
+      .fill(color)
+      .stroke({ width: 1.15, color: 0x142224 });
+
+    const barWidth = 9.5;
+    graphic
+      .roundRect(-6.2, -1.6, barWidth, 3.2, 1.1)
+      .fill({ color: 0x172324, alpha: 0.28 });
+    if (passengerRatio > 0) {
+      graphic
+        .roundRect(-6.2, -1.6, barWidth * passengerRatio, 3.2, 1.1)
+        .fill({ color: 0xf5fbf8, alpha: 0.9 });
+    }
+  }
+
+  private hideUnusedTrains(visibleTrainIds: ReadonlySet<string>): void {
+    for (const [id, { graphic }] of this.trainGraphicsCache) {
+      graphic.visible = visibleTrainIds.has(id);
+    }
+  }
+
+  private hashText(value: string): number {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index++) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
   }
 
   /**
@@ -503,8 +615,26 @@ export class PixiMetroRenderer extends Container {
 
     const cornerRadius = LINE_WIDTH * 2;
     const tightness = 0.5;
+    this.traceSegments(segments, segmentOffsets, cornerRadius, tightness);
+    this.linesLayer.stroke({
+      width: LINE_WIDTH + 2.5,
+      color: 0x17272a,
+      alpha: isTemp ? 0.22 : 0.56,
+    });
+    this.traceSegments(segments, segmentOffsets, cornerRadius, tightness);
+    this.linesLayer.stroke({
+      width: LINE_WIDTH,
+      color,
+      alpha: isTemp ? 0.58 : 1,
+    });
+  }
 
-    // Start at first waypoint with offset
+  private traceSegments(
+    segments: LineSegment[],
+    segmentOffsets: { offsetX: number; offsetY: number }[],
+    cornerRadius: number,
+    tightness: number,
+  ): void {
     const firstOffset = segmentOffsets[0] || { offsetX: 0, offsetY: 0 };
     this.linesLayer.moveTo(
       (segments[0].waypoints[0].x + firstOffset.offsetX) * TILE_SIZE,
@@ -554,12 +684,6 @@ export class PixiMetroRenderer extends Container {
         }
       }
     }
-
-    this.linesLayer.stroke({
-      width: LINE_WIDTH,
-      color: color,
-      alpha: isTemp ? 0.6 : 1.0,
-    });
   }
 
   /**

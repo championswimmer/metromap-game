@@ -18,4 +18,8 @@ export * from "./simulation";
 export * from "./managers";
 
 // Controller
-export { GameController, type StateChangeListener } from "./GameController";
+export {
+  GameController,
+  type GameControllerOptions,
+  type StateChangeListener,
+} from "./GameController";

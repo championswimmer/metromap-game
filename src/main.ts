@@ -4,7 +4,7 @@ import { MapPickerScreen } from "./rendering/screens/MapPickerScreen";
 import { MetroBuildingScreen } from "./rendering/screens/MetroBuildingScreen";
 import { userSettings } from "./app/utils/userSettings";
 import { CreationEngine } from "./engine/engine";
-import { hasSavedGame, loadGameState } from "./core/game/models/GameState";
+import { GameController } from "./core/game/GameController";
 
 /**
  * Importing these modules will automatically register their plugins with the engine.
@@ -19,7 +19,7 @@ setEngine(engine);
   // Initialize the creation engine instance
   await engine.init({
     background: "#1E1E1E",
-    resizeOptions: { minWidth: 768, minHeight: 1024, letterbox: false },
+    resizeOptions: { minWidth: 0, minHeight: 0, letterbox: false },
   });
 
   // Initialize the user settings
@@ -29,16 +29,20 @@ setEngine(engine);
   await engine.navigation.showScreen(LoadScreen);
 
   // Check if there's a saved game
-  if (hasSavedGame()) {
+  if (GameController.hasSavedGame()) {
     console.log("Saved game found, loading...");
-    const savedState = loadGameState();
-    if (savedState) {
+    const controller = GameController.loadSaved({ audio: engine.audio });
+    if (controller) {
       // Go directly to building screen with saved state
-      await engine.navigation.showScreen(MetroBuildingScreen);
-      const screen = engine.navigation.currentScreen as MetroBuildingScreen;
-      if (screen && screen.setGameState) {
-        screen.setGameState(savedState);
-      }
+      const createScreen = Object.assign(
+        () => {
+          const screen = new MetroBuildingScreen();
+          screen.setController(controller);
+          return screen;
+        },
+        { assetBundles: MetroBuildingScreen.assetBundles },
+      );
+      await engine.navigation.showScreen(createScreen);
     } else {
       // Saved game corrupted, go to map picker
       await engine.navigation.showScreen(MapPickerScreen);

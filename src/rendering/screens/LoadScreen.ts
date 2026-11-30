@@ -4,6 +4,8 @@ import type { ObjectTarget } from "motion/react";
 import type { Ticker } from "pixi.js";
 import { Container, Graphics } from "pixi.js";
 import { Footer } from "@rendering/components/Footer";
+import { Label } from "@rendering/components/Label";
+import { UI } from "@rendering/ui/theme";
 
 /** Screen shown while loading assets */
 export class LoadScreen extends Container {
@@ -25,13 +27,23 @@ export class LoadScreen extends Container {
   /** Progress Bar */
   private progressBar: CircularProgressBar;
   private footer: Footer;
+  private readonly backdrop = new Graphics();
+  private readonly title = new Label({
+    text: "MetroMap",
+    style: { fontSize: 34, fill: UI.text, fontWeight: "700" },
+  });
+  private readonly loadingLabel = new Label({
+    text: "Loading your city…",
+    style: { fontSize: 14, fill: UI.textMuted },
+  });
 
   constructor() {
     super();
+    this.addChild(this.backdrop, this.title, this.loadingLabel);
 
     this.progressBar = new CircularProgressBar({
-      backgroundColor: "#3d3d3d",
-      fillColor: "#e72264",
+      backgroundColor: "#1c2f52",
+      fillColor: "#23b5d3",
       radius: 100,
       lineWidth: 15,
       value: 20,
@@ -39,9 +51,6 @@ export class LoadScreen extends Container {
       fillAlpha: 0.8,
       cap: "round",
     });
-
-    this.progressBar.x += this.progressBar.width / 2;
-    this.progressBar.y += -this.progressBar.height / 2;
 
     this.addChild(this.progressBar);
 
@@ -70,8 +79,17 @@ export class LoadScreen extends Container {
 
   /** Resize the screen, fired whenever window size changes  */
   public resize(width: number, height: number) {
+    this.backdrop.clear();
+    this.backdrop.rect(0, 0, width, height);
+    this.backdrop.fill({ color: UI.background });
+    this.backdrop.circle(width / 2, height / 2, Math.min(width, height) * 0.34);
+    this.backdrop.fill({ color: UI.primary, alpha: 0.08 });
+    this.backdrop.circle(width / 2, height / 2, 92);
+    this.backdrop.stroke({ color: UI.border, width: 1 });
     this.metroSymbol.position.set(width * 0.5, height * 0.5);
     this.progressBar.position.set(width * 0.5, height * 0.5);
+    this.title.position.set(width * 0.5, height * 0.5 - 132);
+    this.loadingLabel.position.set(width * 0.5, height * 0.5 + 130);
     this.footer.resize(width, height);
   }
 
@@ -92,7 +110,7 @@ export class LoadScreen extends Container {
   private drawMetroSymbol() {
     this.metroLines.clear();
     this.metroLines.circle(0, 0, 78);
-    this.metroLines.stroke({ width: 10, color: 0xe72264, alpha: 0.9 });
+    this.metroLines.stroke({ width: 10, color: UI.primary, alpha: 0.9 });
 
     this.metroLines.setStrokeStyle({
       width: 8,

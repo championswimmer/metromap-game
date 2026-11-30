@@ -25,6 +25,14 @@ function isTrainHeadingTowards(
 
   const currentIdx = train.currentStationIdx;
 
+  if (line.isLoop) {
+    const stationCount = line.stationIds.length - 1;
+    if (stationCount < 2) return false;
+    const clockwiseDistance =
+      (targetIdx - currentIdx + stationCount) % stationCount;
+    return clockwiseDistance > 0;
+  }
+
   if (train.direction === 1) {
     // Moving forward (increasing index)
     return targetIdx > currentIdx;

@@ -24,7 +24,7 @@ export class Footer extends Container {
         fontFamily: "monospace",
       },
     });
-    this.leftLabel.anchor.set(0, 1); // bottom-left
+    this.leftLabel.anchor.set(0, 1);
     this.leftLabel.alpha = 0.9;
     this.leftLabel.eventMode = "static";
     this.leftLabel.cursor = "pointer";
@@ -66,7 +66,12 @@ export class Footer extends Container {
 
   /** Position footer elements at the bottom corners */
   public resize(width: number, height: number) {
-    const margin = 8;
+    const compact = width < 520;
+    const margin = compact ? 10 : 8;
+    this.leftLabel.visible = !compact;
+    this.leftLabel.style.fontSize = compact ? 11 : 13;
+    this.rightLabel.style.fontSize = compact ? 11 : 13;
+    this.rightLabel.text = compact ? "GitHub" : "source on github";
     this.leftLabel.position.set(margin, height - margin);
     this.rightLabel.position.set(width - margin, height - margin);
   }

@@ -51,19 +51,23 @@ export class TrainManager {
     direction: 1 | -1,
     startStationIdx: number,
   ): Train {
+    const stationCount = line.isLoop
+      ? line.stationIds.length - 1
+      : line.stationIds.length;
     // Calculate target station index based on direction
     let targetStationIdx: number;
     if (direction === 1) {
-      targetStationIdx = Math.min(
-        startStationIdx + 1,
-        line.stationIds.length - 1,
-      );
+      targetStationIdx = line.isLoop
+        ? (startStationIdx + 1) % stationCount
+        : Math.min(startStationIdx + 1, stationCount - 1);
     } else {
-      targetStationIdx = Math.max(startStationIdx - 1, 0);
+      targetStationIdx = line.isLoop
+        ? (startStationIdx - 1 + stationCount) % stationCount
+        : Math.max(startStationIdx - 1, 0);
     }
 
     return {
-      id: `train-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: `train-${line.id}-${line.trains.length + 1}`,
       lineId: line.id,
       state: "MOVING",
       dwellRemaining: 0,
@@ -103,7 +107,7 @@ export class TrainManager {
     const startStationIdx = this.calculateStartStationIdx(
       trainNumber,
       direction,
-      line.stationIds.length,
+      line.isLoop ? line.stationIds.length - 1 : line.stationIds.length,
     );
 
     // Create and add train

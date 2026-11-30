@@ -23,3 +23,4 @@ export type {
   InputEventType,
   InputCallback,
 } from "./IInputHandler";
+export type { IAudioPlayer } from "./IAudioPlayer";

@@ -25,6 +25,7 @@ export type GameActionType =
   | "CANCEL_LINE"
   | "ADD_TRAIN"
   | "REMOVE_TRAIN"
+  | "REMOVE_LINE"
   | "PAUSE"
   | "RESUME"
   | "SET_SPEED";

@@ -7,6 +7,7 @@ import type {
 } from "pixi.js";
 
 import { resize } from "./resize";
+import { Viewport } from "../viewport/Viewport";
 
 // Custom utility type:
 export type DeepRequired<T> = Required<{
@@ -132,6 +133,13 @@ export class CreationResizePlugin {
       window.scrollTo(0, 0);
 
       app.renderer.resize(width, height);
+      app.viewport.resize({
+        width,
+        height,
+        cssWidth: canvasWidth,
+        cssHeight: canvasHeight,
+        resolution: app.renderer.resolution,
+      });
     };
 
     this._cancelResize = (): void => {
@@ -142,6 +150,7 @@ export class CreationResizePlugin {
     };
     this._resizeId = null;
     this._resizeTo = null;
+    app.viewport = new Viewport();
     app.resizeOptions = {
       minWidth: 768,
       minHeight: 1024,
@@ -161,6 +170,7 @@ export class CreationResizePlugin {
     globalThis.removeEventListener("resize", app.queueResize);
     this._cancelResize!();
     this._cancelResize = null;
+    app.viewport.clear();
     app.queueResize = null as unknown as () => void;
     app.resizeTo = null as unknown as Window | HTMLElement;
     app.resize = null as unknown as () => void;

@@ -11,7 +11,7 @@ import {
   TRAIN_RUNNING_COST_PER_SQUARE,
   TICKET_REVENUE,
 } from "../config";
-import { engine } from "@app/getEngine";
+import type { IAudioPlayer } from "../../interfaces/IAudioPlayer";
 
 /**
  * Calculate the total length of a metro line in grid squares
@@ -48,19 +48,26 @@ export function calculateLineLength(
 /**
  * Deduct the cost of building a station from game money
  */
-export function deductStationCost(gameState: GameState): void {
+export function deductStationCost(
+  gameState: GameState,
+  audio?: IAudioPlayer,
+): void {
   gameState.money -= STATION_BUILD_COST;
-  engine().audio.playCashRegister();
+  audio?.playCashRegister();
 }
 
 /**
  * Deduct the cost of building a line from game money
  */
-export function deductLineCost(gameState: GameState, line: MetroLine): void {
+export function deductLineCost(
+  gameState: GameState,
+  line: MetroLine,
+  audio?: IAudioPlayer,
+): void {
   const lineLength = calculateLineLength(line, gameState);
   const lineCost = lineLength * LINE_BUILD_COST_PER_SQUARE;
   gameState.money -= lineCost;
-  engine().audio.playCashRegister();
+  audio?.playCashRegister();
 }
 
 /**

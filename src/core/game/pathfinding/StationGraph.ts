@@ -96,26 +96,6 @@ function buildGraph(
         toNode.connections.push({ targetStationId: fromId, lineId: line.id });
       }
     }
-
-    // Handle Loop closing (last -> first)
-    if (line.isLoop && line.stationIds.length > 2) {
-      const lastId = line.stationIds[line.stationIds.length - 1];
-      const firstId = line.stationIds[0];
-
-      const lastNode = graph.get(lastId);
-      const firstNode = graph.get(firstId);
-
-      if (lastNode && firstNode) {
-        lastNode.connections.push({
-          targetStationId: firstId,
-          lineId: line.id,
-        });
-        firstNode.connections.push({
-          targetStationId: lastId,
-          lineId: line.id,
-        });
-      }
-    }
   }
 
   return graph;

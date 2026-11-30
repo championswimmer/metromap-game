@@ -7,30 +7,17 @@ import { Container, Graphics, Ticker } from "pixi.js";
 import { animate } from "motion";
 import { engine } from "@app/getEngine";
 
-import { PixiMapRenderer as MapRenderer } from "@rendering/pixi/PixiMapRenderer";
-import { PixiMetroRenderer as MetroRenderer } from "@rendering/pixi/PixiMetroRenderer";
-import {
-  TILE_SIZE,
-  BASE_GAME_SPEED,
-  GAME_START_TIME_ISO,
-} from "@core/game/config";
+import { PixiRenderer } from "@rendering/pixi/PixiRenderer";
+import { GAME_START_TIME_ISO } from "@core/game/config";
 import type { GameState } from "@core/game/models/GameState";
-import { saveGameState } from "@core/game/models/GameState";
 import type { Station } from "@core/game/models/Station";
 import { FlatButton } from "@rendering/components/FlatButton";
 import { Label } from "@rendering/components/Label";
 import { Footer } from "@rendering/components/Footer";
-import { updatePassengerSpawning } from "@core/game/simulation/PassengerSpawner";
-import {
-  initializeTrains,
-  updateTrains,
-} from "@core/game/simulation/TrainMovement";
 import { formatMoney } from "@core/game/simulation/Economics";
-
-// Time progression speeds (milliseconds per real second)
-const SPEED_1X = BASE_GAME_SPEED;
-const SPEED_2X = SPEED_1X * 2;
-const SPEED_4X = SPEED_1X * 4;
+import { GameController } from "@core/game/GameController";
+import { Panel } from "@rendering/components/Panel";
+import { isMobile, pageMargin, UI } from "@rendering/ui/theme";
 
 type SimulationSpeed = "1x" | "2x" | "4x";
 
@@ -49,27 +36,34 @@ export class MetroSimulationScreen extends Container {
   private speed4xButton: FlatButton;
   private shareButton: FlatButton;
 
-  private mapRenderer: MapRenderer;
-  private metroRenderer: MetroRenderer;
+  private worldRenderer: PixiRenderer;
   private mapContainer: Container;
-  private mapBackground: Graphics;
   private footer: Footer;
+  private readonly backdrop = new Graphics();
+  private readonly headerPanel = new Panel({ color: UI.surface, alpha: 0.98 });
+  private readonly controlsPanel = new Panel({
+    color: UI.surfaceMuted,
+    alpha: 0.98,
+  });
 
-  private gameState!: GameState;
+  private gameState!: Readonly<GameState>;
+  private controller?: GameController;
   private isRunning: boolean = false;
   private isPaused: boolean = false;
+  private wasPausedBeforePopup: boolean = false;
   private currentSpeed: SimulationSpeed = "1x";
-  private lastUpdateTime: number = 0;
 
   constructor() {
     super();
+    this.addChild(this.backdrop, this.headerPanel, this.controlsPanel);
 
     // Title
     this.titleLabel = new Label({
       text: "Metro Simulation",
       style: {
-        fontSize: 36,
-        fill: 0xffffff,
+        fontSize: 30,
+        fill: UI.text,
+        fontWeight: "700",
       },
     });
     this.addChild(this.titleLabel);
@@ -78,8 +72,8 @@ export class MetroSimulationScreen extends Container {
     this.moneyLabel = new Label({
       text: "$10000",
       style: {
-        fontSize: 24,
-        fill: 0x00ff00,
+        fontSize: 22,
+        fill: UI.success,
         fontFamily: "monospace",
         fontWeight: "bold",
       },
@@ -90,7 +84,7 @@ export class MetroSimulationScreen extends Container {
     this.clockLabel = new Label({
       text: this.formatDateTime(new Date(GAME_START_TIME_ISO)),
       style: {
-        fontSize: 24,
+        fontSize: 17,
         fill: 0x88ccff,
         fontFamily: "monospace",
       },
@@ -100,21 +94,21 @@ export class MetroSimulationScreen extends Container {
     // Share button
     this.shareButton = new FlatButton({
       text: "Share",
-      width: 100,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x9b59b6,
+      width: 94,
+      height: 44,
+      fontSize: 14,
+      backgroundColor: UI.violet,
     });
     this.shareButton.onPress.connect(() => this.openSharePopup());
     this.addChild(this.shareButton);
 
     // Stop simulation button
     this.stopButton = new FlatButton({
-      text: "Stop Simulation",
-      width: 160,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0xe74c3c,
+      text: "Back to build",
+      width: 150,
+      height: 44,
+      fontSize: 14,
+      backgroundColor: 0x7f1d3a,
     });
     this.stopButton.onPress.connect(() => this.stopSimulation());
     this.addChild(this.stopButton);
@@ -123,7 +117,7 @@ export class MetroSimulationScreen extends Container {
     this.pauseToggleButton = new FlatButton({
       text: "⏸",
       width: 60,
-      height: 50,
+      height: 44,
       fontSize: 24,
       backgroundColor: 0xf39c12,
     });
@@ -134,9 +128,9 @@ export class MetroSimulationScreen extends Container {
     this.speed1xButton = new FlatButton({
       text: "1x",
       width: 60,
-      height: 50,
-      fontSize: 18,
-      backgroundColor: 0x4a90e2,
+      height: 44,
+      fontSize: 16,
+      backgroundColor: UI.primaryDark,
     });
     this.speed1xButton.onPress.connect(() => this.setSpeed("1x"));
     this.addChild(this.speed1xButton);
@@ -144,8 +138,8 @@ export class MetroSimulationScreen extends Container {
     this.speed2xButton = new FlatButton({
       text: "2x",
       width: 60,
-      height: 50,
-      fontSize: 18,
+      height: 44,
+      fontSize: 16,
       backgroundColor: 0x555555,
     });
     this.speed2xButton.onPress.connect(() => this.setSpeed("2x"));
@@ -154,8 +148,8 @@ export class MetroSimulationScreen extends Container {
     this.speed4xButton = new FlatButton({
       text: "4x",
       width: 60,
-      height: 50,
-      fontSize: 18,
+      height: 44,
+      fontSize: 16,
       backgroundColor: 0x555555,
     });
     this.speed4xButton.onPress.connect(() => this.setSpeed("4x"));
@@ -165,17 +159,8 @@ export class MetroSimulationScreen extends Container {
     this.mapContainer = new Container();
     this.addChild(this.mapContainer);
 
-    // Map background
-    this.mapBackground = new Graphics();
-    this.mapContainer.addChild(this.mapBackground);
-
-    // Map renderer
-    this.mapRenderer = new MapRenderer();
-    this.mapContainer.addChild(this.mapRenderer);
-
-    // Metro Renderer (Lines, Trains, Stations)
-    this.metroRenderer = new MetroRenderer();
-    this.mapContainer.addChild(this.metroRenderer);
+    this.worldRenderer = new PixiRenderer();
+    this.mapContainer.addChild(this.worldRenderer);
 
     // Footer
     this.footer = new Footer();
@@ -215,6 +200,10 @@ export class MetroSimulationScreen extends Container {
    */
   private setSpeed(speed: SimulationSpeed): void {
     this.currentSpeed = speed;
+    this.controller?.dispatch({
+      type: "SET_SPEED",
+      payload: { speed: Number.parseInt(speed, 10) },
+    });
 
     // Update button visual states
     // Use tint to change color (0xffffff = original, darker = inactive)
@@ -261,18 +250,20 @@ export class MetroSimulationScreen extends Container {
     }
 
     // Save current state
-    saveGameState(this.gameState);
+    this.controller?.save();
 
     // Import and navigate to building screen
     const { MetroBuildingScreen } = await import("./MetroBuildingScreen");
 
-    await engine().navigation.showScreen(MetroBuildingScreen);
-    const screen = engine().navigation.currentScreen as InstanceType<
-      typeof MetroBuildingScreen
-    >;
-    if (screen && screen.setGameState) {
-      screen.setGameState(this.gameState);
-    }
+    const createScreen = Object.assign(
+      () => {
+        const screen = new MetroBuildingScreen();
+        if (this.controller) screen.setController(this.controller);
+        return screen;
+      },
+      { assetBundles: MetroBuildingScreen.assetBundles },
+    );
+    await engine().navigation.showScreen(createScreen);
   }
 
   /**
@@ -280,6 +271,7 @@ export class MetroSimulationScreen extends Container {
    */
   private togglePause(): void {
     this.isPaused = !this.isPaused;
+    this.controller?.dispatch({ type: this.isPaused ? "PAUSE" : "RESUME" });
 
     if (this.isPaused) {
       engine().audio.updateMetroHum(0, 0);
@@ -294,45 +286,12 @@ export class MetroSimulationScreen extends Container {
   /**
    * Update simulation - called every frame
    */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  private updateSimulation = (_ticker: Ticker): void => {
-    if (!this.isRunning) return;
-
-    const currentTime = performance.now();
-
-    if (this.isPaused) {
-      this.lastUpdateTime = currentTime;
-      return;
+  private updateSimulation = (ticker: Ticker): void => {
+    if (!this.isRunning || !this.controller) return;
+    if (!this.controller.getState().isPaused) {
+      this.worldRenderer.advancePassengerAnimation(ticker.deltaMS);
     }
-
-    const deltaSeconds = (currentTime - this.lastUpdateTime) / 1000;
-    this.lastUpdateTime = currentTime;
-
-    // Calculate time progression based on speed
-    let speedMultiplier: number; // For game clock
-    let movementMultiplier: number; // For train movement
-
-    switch (this.currentSpeed) {
-      case "1x":
-        speedMultiplier = SPEED_1X;
-        movementMultiplier = 1;
-        break;
-      case "2x":
-        speedMultiplier = SPEED_2X;
-        movementMultiplier = 2;
-        break;
-      case "4x":
-        speedMultiplier = SPEED_4X;
-        movementMultiplier = 4;
-        break;
-      default:
-        speedMultiplier = SPEED_1X;
-        movementMultiplier = 1;
-    }
-
-    // Update simulation time
-    const timeIncrement = deltaSeconds * speedMultiplier;
-    this.gameState.simulationTime += timeIncrement;
+    this.controller.update(ticker.deltaMS);
 
     // Update clock display
     const currentDate = new Date(this.gameState.simulationTime);
@@ -341,36 +300,21 @@ export class MetroSimulationScreen extends Container {
     // Update money display
     this.updateMoneyDisplay();
 
-    // Update passenger spawning
-    // The current implementation of spawner takes 'deltaSeconds' and multiplies by rate.
-    // If rate is "per second", then passing real delta * multiplier simulates acceleration.
-    updatePassengerSpawning(this.gameState, deltaSeconds * speedMultiplier);
-
-    // Update trains
-    updateTrains(this.gameState, deltaSeconds * movementMultiplier);
-    this.updateMetroRenderer(true); // Only update trains
-
-    const activeTrains = this.gameState.lines.reduce((count, line) => {
-      return (
-        count + (line.trains?.filter((t) => t.state === "MOVING").length || 0)
-      );
-    }, 0);
-    engine().audio.updateMetroHum(activeTrains, movementMultiplier);
+    this.updateMetroRenderer();
   };
 
   /**
    * Start the simulation
    */
   public startSimulation(): void {
+    if (!this.controller) return;
     this.isRunning = true;
     this.isPaused = false;
     this.pauseToggleButton.text = "⏸";
     (this.pauseToggleButton.defaultView as Graphics).tint = 0xf39c12;
 
-    this.lastUpdateTime = performance.now();
-
-    // Initialize trains if needed
-    initializeTrains(this.gameState);
+    this.controller.initializeSimulation();
+    this.controller.dispatch({ type: "RESUME" });
 
     // Initialize button states
     this.setSpeed(this.currentSpeed);
@@ -380,46 +324,25 @@ export class MetroSimulationScreen extends Container {
    * Update metro renderer visual state
    * @param trainsOnly If true, only redraw trains (optimization)
    */
-  private updateMetroRenderer(trainsOnly: boolean = false): void {
-    if (!trainsOnly) {
-      this.metroRenderer.renderStations(this.gameState.stations);
-      this.metroRenderer.renderLines(
-        this.gameState.lines,
-        this.gameState.stations,
-      );
-    } else {
-      // Always update passenger counts during simulation
-      this.metroRenderer.renderStationLabels(this.gameState.stations);
-    }
-
-    this.metroRenderer.renderTrains(
-      this.gameState.lines,
-      this.gameState.stations,
-    );
+  private updateMetroRenderer(): void {
+    this.worldRenderer.renderMetro(this.gameState);
   }
 
-  /**
-   * Set game state
-   */
-  public setGameState(gameState: GameState): void {
-    this.gameState = gameState;
+  public setController(controller: GameController): void {
+    this.controller = controller;
+    this.gameState = controller.getState();
+    this.currentSpeed = `${controller.getState().speed}x` as SimulationSpeed;
 
-    // Ensure simulationTime is valid
-    if (
-      !this.gameState.simulationTime ||
-      isNaN(this.gameState.simulationTime)
-    ) {
-      this.gameState.simulationTime = new Date("2025-01-01T08:00:00").getTime();
-    }
-
-    this.mapRenderer.renderMap(gameState.map);
-    this.drawMapBackground();
-    this.updateMetroRenderer(false); // Draw everything
+    this.worldRenderer.renderMap({ grid: this.gameState.map });
+    this.updateMetroRenderer();
 
     // Set up station click handler
-    this.metroRenderer.onStationClick = (station) => {
-      this.showStationDetails(station);
-    };
+    this.worldRenderer.onStationClick((stationId) => {
+      const station = this.gameState.stations.find(
+        (candidate) => candidate.id === stationId,
+      );
+      if (station) this.showStationDetails(station);
+    });
 
     // Update clock display
     const currentDate = new Date(this.gameState.simulationTime);
@@ -427,18 +350,6 @@ export class MetroSimulationScreen extends Container {
 
     // Update money display
     this.updateMoneyDisplay();
-  }
-
-  /**
-   * Draw map background
-   */
-  private drawMapBackground(): void {
-    const mapWidth = this.gameState.map.width * TILE_SIZE;
-    const mapHeight = this.gameState.map.height * TILE_SIZE;
-
-    this.mapBackground.clear();
-    this.mapBackground.rect(0, 0, mapWidth, mapHeight);
-    this.mapBackground.stroke({ width: 2, color: 0x444444 });
   }
 
   /**
@@ -491,90 +402,55 @@ export class MetroSimulationScreen extends Container {
    * Layout UI elements
    */
   public resize(width: number, height: number): void {
-    const centerX = width * 0.5;
+    const mobile = isMobile(width);
+    const margin = pageMargin(width);
+    this.backdrop.clear();
+    this.backdrop.rect(0, 0, width, height);
+    this.backdrop.fill({ color: UI.background });
+    this.headerPanel.position.set(margin, margin);
+    this.headerPanel.setSize(width - margin * 2, mobile ? 68 : 70);
+    this.controlsPanel.position.set(margin, mobile ? 90 : 96);
+    this.controlsPanel.setSize(width - margin * 2, mobile ? 110 : 72);
 
-    // Top Bar (Y=30)
-    const topBarY = 30;
-
-    // Title at top left
     this.titleLabel.anchor.set(0, 0.5);
-    this.titleLabel.x = 20;
-    this.titleLabel.y = topBarY;
-
-    // Clock at top right
-    this.clockLabel.anchor.set(1, 0.5);
-    this.clockLabel.x = width - 20;
-    this.clockLabel.y = topBarY;
-
-    // Share button
-    this.shareButton.x =
-      this.clockLabel.x -
-      this.clockLabel.width -
-      20 -
-      this.shareButton.width / 2;
-    this.shareButton.y = topBarY;
-
-    // Money display to left of share button
+    this.titleLabel.position.set(margin + 14, margin + (mobile ? 19 : 25));
     this.moneyLabel.anchor.set(1, 0.5);
-    const shareLeft = this.shareButton.x - this.shareButton.width / 2;
-    this.moneyLabel.x = shareLeft - 20;
-    this.moneyLabel.y = topBarY;
+    this.moneyLabel.position.set(
+      width - margin - (mobile ? 14 : 160),
+      margin + (mobile ? 19 : 25),
+    );
+    this.clockLabel.visible = !mobile;
+    this.clockLabel.anchor.set(1, 0.5);
+    this.clockLabel.position.set(width - margin - 130, margin + 52);
+    this.shareButton.position.set(
+      mobile ? margin + 55 : width - margin - 47,
+      mobile ? 112 : margin + 35,
+    );
 
-    // Controls Row (Y=80)
-    const controlsY = 80;
+    if (mobile) {
+      this.stopButton.position.set(margin + 78, 112);
+      this.stopButton.width = 144;
+      this.shareButton.position.set(width - margin - 51, 112);
+      this.pauseToggleButton.position.set(margin + 38, 170);
+      this.speed1xButton.position.set(margin + 108, 170);
+      this.speed2xButton.position.set(margin + 176, 170);
+      this.speed4xButton.position.set(margin + 244, 170);
+    } else {
+      this.stopButton.position.set(margin + 84, 132);
+      this.pauseToggleButton.position.set(width - margin - 306, 132);
+      this.speed1xButton.position.set(width - margin - 234, 132);
+      this.speed2xButton.position.set(width - margin - 164, 132);
+      this.speed4xButton.position.set(width - margin - 94, 132);
+    }
 
-    // Stop Simulation Button (Left)
-    this.stopButton.x = 20 + this.stopButton.width / 2;
-    this.stopButton.y = controlsY;
-
-    // Speed buttons (Right)
-    const gap = 10;
-
-    // Start with the rightmost element (4x button)
-    // We want it to be inside the screen, so width - 20 - half_width
-    let speedX = width - 20 - this.speed4xButton.width / 2;
-
-    this.speed4xButton.x = speedX;
-    this.speed4xButton.y = controlsY;
-
-    // Move left for the next button
-    speedX -= this.speed4xButton.width / 2 + gap + this.speed2xButton.width / 2;
-
-    this.speed2xButton.x = speedX;
-    this.speed2xButton.y = controlsY;
-
-    // Move left for the next button
-    speedX -= this.speed2xButton.width / 2 + gap + this.speed1xButton.width / 2;
-
-    this.speed1xButton.x = speedX;
-    this.speed1xButton.y = controlsY;
-
-    // Pause/Resume Button (to the left of 1x button)
-    speedX -=
-      this.speed1xButton.width / 2 + gap + this.pauseToggleButton.width / 2;
-
-    this.pauseToggleButton.x = speedX;
-    this.pauseToggleButton.y = controlsY;
-
-    // Map display
-    const mapStartY = 120;
-    const mapBottomMargin = 10;
-    const mapWidth = this.mapRenderer.getMapWidth();
-    const mapHeight = this.mapRenderer.getMapHeight();
-
-    const availableWidth = width - 40; // 20px padding on sides
+    const mapStartY = mobile ? 218 : 184;
+    const mapBottomMargin = 28;
+    const availableWidth = width - margin * 2;
     const availableHeight = height - mapStartY - mapBottomMargin;
 
-    const scaleX = availableWidth / mapWidth;
-    const scaleY = availableHeight / mapHeight;
-    const maxScale = 3;
-    const mapScale = Math.min(maxScale, scaleX, scaleY);
+    this.mapContainer.position.set(margin, mapStartY);
+    this.worldRenderer.resize(availableWidth, Math.max(120, availableHeight));
 
-    this.mapContainer.scale.set(mapScale);
-    this.mapContainer.x = centerX - (mapWidth * mapScale) / 2;
-    this.mapContainer.y = mapStartY;
-
-    // Footer
     this.footer.resize(width, height);
   }
 
@@ -605,14 +481,28 @@ export class MetroSimulationScreen extends Container {
   }
 
   /** Called by navigation system every frame */
-  public update(): void {
-    // Delegate to our update simulation method
-    this.updateSimulation(Ticker.shared);
+  public update(ticker: Ticker): void {
+    this.updateSimulation(ticker);
   }
 
   /** Called when screen is removed */
   public onDestroy(): void {
     this.isRunning = false;
+    engine().audio.updateMetroHum(0, 0);
+  }
+
+  public async pause(): Promise<void> {
+    this.wasPausedBeforePopup = this.isPaused;
+    if (!this.isPaused) this.togglePause();
+  }
+
+  public async resume(): Promise<void> {
+    if (!this.wasPausedBeforePopup && this.isPaused) this.togglePause();
+  }
+
+  public reset(): void {
+    this.isRunning = false;
+    this.controller = undefined;
     engine().audio.updateMetroHum(0, 0);
   }
 }

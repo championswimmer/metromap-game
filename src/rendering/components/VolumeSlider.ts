@@ -17,10 +17,10 @@ export class VolumeSlider extends Slider {
     const border = 4;
     const handleRadius = 14;
     const handleBorder = 4;
-    const meshColor = 0xec1561;
-    const fillColor = 0xef6294;
-    const borderColor = 0xec1561;
-    const backgroundColor = 0xffffff;
+    const meshColor = 0x23b5d3;
+    const fillColor = 0x23b5d3;
+    const borderColor = 0x315078;
+    const backgroundColor = 0x0b1628;
 
     const bg = new Graphics()
       .roundRect(0, 0, width, height, radius)
@@ -64,7 +64,7 @@ export class VolumeSlider extends Slider {
       text: label,
       style: {
         align: "left",
-        fill: 0x4a4a4a,
+        fill: 0xa7b6ca,
         fontSize: 18,
       },
     });

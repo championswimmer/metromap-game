@@ -1,4 +1,6 @@
-export class ProceduralAudio {
+import type { IAudioPlayer } from "@core/interfaces/IAudioPlayer";
+
+export class ProceduralAudio implements IAudioPlayer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private volume: number = 1.0;
@@ -30,14 +32,38 @@ export class ProceduralAudio {
   }
 
   public setVolume(v: number) {
-    this.volume = v;
+    this.volume = Math.max(0, Math.min(1, v));
     if (this.masterGain) {
-      this.masterGain.gain.value = Math.max(0, Math.min(1, v));
+      this.masterGain.gain.value = this.volume;
     }
   }
 
   public getVolume() {
     return this.volume;
+  }
+
+  public pause(): void {
+    void this.ctx?.suspend();
+  }
+
+  public resume(): void {
+    void this.ctx?.resume();
+  }
+
+  public destroy(): void {
+    if (this.metroHumOsc) {
+      try {
+        this.metroHumOsc.stop();
+      } catch {
+        // The oscillator may already have been stopped by a scheduled fade.
+      }
+    }
+    this.metroHumOsc = null;
+    this.metroHumGain = null;
+    this.isMetroRunning = false;
+    void this.ctx?.close();
+    this.ctx = null;
+    this.masterGain = null;
   }
 
   /**

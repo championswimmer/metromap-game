@@ -24,7 +24,7 @@ export class CreationAudioPlugin {
   public static destroy(): void {
     const app = this as unknown as Application;
     if (app.audio) {
-      app.audio.setVolume(0);
+      app.audio.destroy();
       app.audio = null as unknown as ProceduralAudio;
     }
   }

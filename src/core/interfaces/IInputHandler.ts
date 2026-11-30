@@ -11,9 +11,13 @@ import type { Vector2 } from "./types";
  */
 export type InputEventType =
   | "click"
+  | "pointerdown"
+  | "pointermove"
+  | "pointerup"
   | "drag_start"
   | "drag_move"
   | "drag_end"
+  | "wheel"
   | "key";
 
 /**
@@ -35,6 +39,10 @@ export interface InputEvent {
   shift?: boolean;
   ctrl?: boolean;
   alt?: boolean;
+  pointerId?: number;
+  button?: number;
+  primary?: boolean;
+  wheelDelta?: number;
 
   // For drag events
   startPosition?: Vector2;

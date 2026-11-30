@@ -1,246 +1,250 @@
 import { animate } from "motion";
-import { BlurFilter, Container, Sprite, Texture, Text, Assets } from "pixi.js";
+import { Assets, BlurFilter, Container, Sprite, Text, Texture } from "pixi.js";
 
 import { engine } from "@app/getEngine";
 import { FlatButton } from "@rendering/components/FlatButton";
-import { RoundedBox } from "@rendering/components/RoundedBox";
+import { Label } from "@rendering/components/Label";
+import { Panel } from "@rendering/components/Panel";
+import { isMobile, UI } from "@rendering/ui/theme";
 
-let currentShareText: string = "";
-let currentBase64Image: string = "";
+let currentShareText = "";
+let currentBase64Image = "";
 
 export function setShareDataForPopup(
   base64Image: string,
   statsMessage: string,
-) {
+): void {
   currentBase64Image = base64Image;
   currentShareText = statsMessage;
 }
 
-/** Popup that shows up to share the gameplay stats */
 export class SharePopup extends Container {
-  private bg: Sprite;
-  private panel: Container;
-  private panelBase: RoundedBox;
-  private doneButton: FlatButton;
-  private titleLabell: Text;
-  private statsText: Text;
-  private mapSprite: Sprite;
-  private twitterBtn: FlatButton;
-  private threadsBtn: FlatButton;
-  private linkedinBtn: FlatButton;
-  private nativeShareBtn: FlatButton;
-
-  private shareText: string = "";
-  private base64Image: string = "";
+  private readonly bg = new Sprite(Texture.WHITE);
+  private readonly panel = new Container();
+  private readonly base = new Panel({ color: UI.surface, radius: 22 });
+  private readonly eyebrow = new Label({
+    text: "YOUR METRO NETWORK",
+    style: { fill: UI.primary, fontSize: 11, fontWeight: "700" },
+  });
+  private readonly title = new Label({
+    text: "Share your city",
+    style: { fill: UI.text, fontSize: 32, fontWeight: "700" },
+  });
+  private readonly stats = new Text({
+    text: currentShareText,
+    style: {
+      fill: UI.textMuted,
+      fontSize: 14,
+      align: "center",
+      fontFamily: "Arial, sans-serif",
+      wordWrap: true,
+      wordWrapWidth: 520,
+    },
+  });
+  private readonly mapSprite = new Sprite();
+  private readonly mapPlaceholder = new Panel({
+    color: 0x0b1628,
+    radius: 14,
+  });
+  private readonly close = new FlatButton({
+    text: "Close",
+    width: 132,
+    height: 46,
+    backgroundColor: UI.surfaceRaised,
+    borderColor: UI.border,
+    borderWidth: 1,
+  });
+  private readonly twitter = new FlatButton({
+    text: "Post to X",
+    width: 130,
+    height: 46,
+    backgroundColor: 0x111827,
+  });
+  private readonly threads = new FlatButton({
+    text: "Threads",
+    width: 130,
+    height: 46,
+    backgroundColor: 0x27272a,
+  });
+  private readonly linkedin = new FlatButton({
+    text: "LinkedIn",
+    width: 130,
+    height: 46,
+    backgroundColor: 0x0a66c2,
+  });
+  private readonly nativeShare = new FlatButton({
+    text: "Share image",
+    width: 130,
+    height: 46,
+    backgroundColor: UI.success,
+  });
+  private shareText = "";
+  private base64Image = "";
+  private panelWidth = 640;
+  private panelHeight = 650;
 
   constructor() {
     super();
-
-    this.bg = new Sprite(Texture.WHITE);
-    this.bg.tint = 0x0;
-    this.bg.interactive = true;
-    this.addChild(this.bg);
-
-    this.panel = new Container();
-    this.addChild(this.panel);
-
-    this.panelBase = new RoundedBox({ width: 600, height: 550 });
-    this.panel.addChild(this.panelBase);
-
-    this.titleLabell = new Text({
-      text: "Share Your City",
-      style: { fill: 0xec1561, fontSize: 36, fontWeight: "bold" },
-    });
-    this.titleLabell.anchor.set(0.5);
-    this.titleLabell.y = -220;
-    this.panel.addChild(this.titleLabell);
-
-    this.statsText = new Text({
-      text: "",
-      style: {
-        fill: 0xffffff,
-        fontSize: 18,
-        align: "center",
-        wordWrap: true,
-        wordWrapWidth: 500,
-      },
-    });
-    this.statsText.anchor.set(0.5);
-    this.statsText.y = -150;
-    this.panel.addChild(this.statsText);
-
-    this.mapSprite = new Sprite();
+    this.bg.tint = UI.background;
+    this.addChild(this.bg, this.panel);
+    this.panel.addChild(
+      this.base,
+      this.eyebrow,
+      this.title,
+      this.stats,
+      this.mapPlaceholder,
+      this.mapSprite,
+      this.twitter,
+      this.threads,
+      this.linkedin,
+      this.nativeShare,
+      this.close,
+    );
+    this.stats.anchor.set(0.5);
     this.mapSprite.anchor.set(0.5);
-    this.mapSprite.y = 20; // Will be scaled properly later
-    this.panel.addChild(this.mapSprite);
-
-    // Social buttons
-    // Social buttons
-    this.twitterBtn = new FlatButton({
-      text: "Twitter",
-      width: 120,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x1da1f2,
-    });
-    this.twitterBtn.x = -200;
-    this.twitterBtn.y = 190;
-    this.twitterBtn.onPress.connect(() => this.shareToTwitter());
-    this.panel.addChild(this.twitterBtn);
-
-    this.threadsBtn = new FlatButton({
-      text: "Threads",
-      width: 120,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x000000,
-    });
-    this.threadsBtn.x = -66;
-    this.threadsBtn.y = 190;
-    this.threadsBtn.onPress.connect(() => this.shareToThreads());
-    this.panel.addChild(this.threadsBtn);
-
-    this.linkedinBtn = new FlatButton({
-      text: "LinkedIn",
-      width: 120,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x0a66c2,
-    });
-    this.linkedinBtn.x = 66;
-    this.linkedinBtn.y = 190;
-    this.linkedinBtn.onPress.connect(() => this.shareToLinkedIn());
-    this.panel.addChild(this.linkedinBtn);
-
-    this.nativeShareBtn = new FlatButton({
-      text: "Image",
-      width: 120,
-      height: 40,
-      fontSize: 16,
-      backgroundColor: 0x27ae60,
-    });
-    this.nativeShareBtn.x = 200;
-    this.nativeShareBtn.y = 190;
-    this.nativeShareBtn.onPress.connect(() => this.shareNative());
-    this.panel.addChild(this.nativeShareBtn);
-
-    this.doneButton = new FlatButton({
-      text: "Close",
-      width: 120,
-      height: 45,
-      fontSize: 18,
-      backgroundColor: 0x3498db,
-    });
-    this.doneButton.y = 260;
-    this.doneButton.onPress.connect(() => engine().navigation.dismissPopup());
-    this.panel.addChild(this.doneButton);
-
-    if (currentBase64Image) {
-      this.setData(currentBase64Image, currentShareText);
-    }
+    this.twitter.onPress.connect(() => this.shareToX());
+    this.threads.onPress.connect(() => this.shareToThreads());
+    this.linkedin.onPress.connect(() => this.shareToLinkedIn());
+    this.nativeShare.onPress.connect(() => void this.shareNative());
+    this.close.onPress.connect(() => engine().navigation.dismissPopup());
+    this.setData(currentBase64Image, currentShareText);
   }
 
-  public setData(base64Image: string, statsMessage: string) {
+  public setData(base64Image: string, statsMessage: string): void {
     this.shareText = statsMessage;
     this.base64Image = base64Image;
+    this.stats.text = statsMessage;
+    if (base64Image) {
+      void Assets.load(base64Image).then((texture: Texture) => {
+        this.mapSprite.texture = texture;
+        this.layoutContent();
+      });
+    }
+    if (!navigator.canShare) this.nativeShare.text = "Download image";
+  }
 
-    this.statsText.text = statsMessage;
-
-    // Load texture
-    Assets.load(base64Image).then((texture: Texture) => {
-      this.mapSprite.texture = texture;
-      // Scale down image to fit in 500x250 area
-      const scaleX = 500 / texture.width;
-      const scaleY = 250 / texture.height;
-      const scale = Math.min(scaleX, scaleY, 1);
-      this.mapSprite.scale.set(scale);
+  private layoutContent(): void {
+    this.eyebrow.y = -this.panelHeight / 2 + 28;
+    this.title.y = -this.panelHeight / 2 + 62;
+    this.stats.y = -this.panelHeight / 2 + 105;
+    this.stats.style.wordWrapWidth = this.panelWidth - 54;
+    this.mapPlaceholder.setSize(
+      this.panelWidth - 48,
+      Math.min(270, this.panelHeight - 330),
+    );
+    this.mapPlaceholder.position.set(
+      -this.panelWidth / 2 + 24,
+      -this.panelHeight / 2 + 154,
+    );
+    if (this.mapSprite.texture !== Texture.EMPTY) {
+      const maxWidth = this.panelWidth - 72;
+      const maxHeight = Math.min(246, this.panelHeight - 354);
+      this.mapSprite.scale.set(
+        Math.min(
+          maxWidth / this.mapSprite.texture.width,
+          maxHeight / this.mapSprite.texture.height,
+          1,
+        ),
+      );
+      this.mapSprite.position.set(
+        0,
+        this.mapPlaceholder.y + this.mapPlaceholder.height / 2,
+      );
+    }
+    const compact = this.panelWidth < 500;
+    const buttons = [
+      this.twitter,
+      this.threads,
+      this.linkedin,
+      this.nativeShare,
+    ];
+    const buttonWidth = compact ? (this.panelWidth - 60) / 2 : 130;
+    const actionsY = this.mapPlaceholder.y + this.mapPlaceholder.height + 26;
+    buttons.forEach((button, index) => {
+      button.width = buttonWidth;
+      const column = compact ? index % 2 : index;
+      const row = compact ? Math.floor(index / 2) : 0;
+      button.position.set(
+        compact
+          ? -buttonWidth / 2 - 6 + column * (buttonWidth + 12)
+          : -210 + index * 140,
+        actionsY + row * 54,
+      );
     });
-
-    // Check if Web Share API with files is supported
-    if (!navigator.canShare) {
-      this.nativeShareBtn.text = "Download Image";
-    }
+    this.close.position.set(0, actionsY + (compact ? 114 : 64));
   }
 
-  private shareToTwitter() {
-    const url = `https://x.com/intent/tweet?text=${encodeURIComponent(this.shareText)}`;
-    window.open(url, "_blank");
+  private shareToX(): void {
+    window.open(
+      `https://x.com/intent/tweet?text=${encodeURIComponent(this.shareText)}`,
+      "_blank",
+    );
   }
 
-  private shareToThreads() {
-    const url = `https://www.threads.net/intent/post?text=${encodeURIComponent(this.shareText)}`;
-    window.open(url, "_blank");
+  private shareToThreads(): void {
+    window.open(
+      `https://www.threads.net/intent/post?text=${encodeURIComponent(this.shareText)}`,
+      "_blank",
+    );
   }
 
-  private shareToLinkedIn() {
-    // LinkedIn doesn't support prefilling text via URL params anymore, but we can open intent
-    const url = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(window.location.href)}`;
-    window.open(url, "_blank");
+  private shareToLinkedIn(): void {
+    window.open(
+      `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(window.location.href)}`,
+      "_blank",
+    );
   }
 
-  private async shareNative() {
+  private async shareNative(): Promise<void> {
+    if (!this.base64Image) return;
     try {
-      if (this.base64Image) {
-        // convert base64 to blob
-        const res = await fetch(this.base64Image);
-        const blob = await res.blob();
-        const file = new File([blob], "metromap-city.png", {
-          type: "image/png",
+      const response = await fetch(this.base64Image);
+      const blob = await response.blob();
+      const file = new File([blob], "metromap-city.png", {
+        type: "image/png",
+      });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          title: "MetroMap.io City",
+          text: this.shareText,
+          files: [file],
         });
-
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            title: "MetroMap.io City",
-            text: this.shareText,
-            files: [file],
-          });
-        } else {
-          // Download fallback
-          const link = document.createElement("a");
-          link.href = this.base64Image;
-          link.download = "metromap-city.png";
-          link.click();
-        }
+      } else {
+        const link = document.createElement("a");
+        link.href = this.base64Image;
+        link.download = "metromap-city.png";
+        link.click();
       }
-    } catch (e) {
-      console.error("Failed to share", e);
+    } catch (error) {
+      console.error("Failed to share", error);
     }
   }
 
-  public resize(width: number, height: number) {
+  public resize(width: number, height: number): void {
+    const mobile = isMobile(width);
+    this.panelWidth = Math.min(mobile ? width - 24 : 640, width - 24);
+    this.panelHeight = Math.min(mobile ? 700 : 610, height - 28);
     this.bg.width = width;
     this.bg.height = height;
-    this.panel.x = width * 0.5;
-    this.panel.y = height * 0.5;
+    this.panel.position.set(width / 2, height / 2);
+    this.base.setSize(this.panelWidth, this.panelHeight);
+    this.base.position.set(-this.panelWidth / 2, -this.panelHeight / 2);
+    this.layoutContent();
   }
 
-  public async show() {
-    const currentEngine = engine();
-    if (currentEngine.navigation.currentScreen) {
-      currentEngine.navigation.currentScreen.filters = [
-        new BlurFilter({ strength: 5 }),
-      ];
-    }
+  public async show(): Promise<void> {
+    const screen = engine().navigation.currentScreen;
+    if (screen) screen.filters = [new BlurFilter({ strength: 7 })];
     this.bg.alpha = 0;
-    this.panel.pivot.y = -600;
-    animate(this.bg, { alpha: 0.8 }, { duration: 0.2, ease: "linear" });
-    await animate(
-      this.panel.pivot,
-      { y: 0 },
-      { duration: 0.3, ease: "backOut" },
-    );
+    this.panel.alpha = 0;
+    animate(this.bg, { alpha: 0.84 }, { duration: 0.18 });
+    await animate(this.panel, { alpha: 1 }, { duration: 0.24 });
   }
 
-  public async hide() {
-    const currentEngine = engine();
-    if (currentEngine.navigation.currentScreen) {
-      currentEngine.navigation.currentScreen.filters = [];
-    }
-    animate(this.bg, { alpha: 0 }, { duration: 0.2, ease: "linear" });
-    await animate(
-      this.panel.pivot,
-      { y: -800 },
-      { duration: 0.3, ease: "backIn" },
-    );
+  public async hide(): Promise<void> {
+    const screen = engine().navigation.currentScreen;
+    if (screen) screen.filters = [];
+    animate(this.bg, { alpha: 0 }, { duration: 0.15 });
+    await animate(this.panel, { alpha: 0 }, { duration: 0.15 });
   }
 }
