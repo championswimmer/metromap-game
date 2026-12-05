@@ -12,6 +12,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body,
 #app {
@@ -41,8 +45,10 @@ button {
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   height: 100%;
+  min-width: 0;
   isolation: isolate;
 }
 
@@ -233,6 +239,7 @@ button {
 
 .v2-main {
   position: relative;
+  min-width: 0;
   min-height: 0;
   pointer-events: none;
 }
@@ -526,6 +533,38 @@ button {
   }
 
   .v2-status {
-    max-width: 65vw;
+    max-width: 105px;
+  }
+
+  .v2-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .v2-footer > .v2-top-actions,
+  .v2-footer .v2-top-actions .v2-top-actions {
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .v2-footer .v2-button,
+  .v2-footer .v2-segment {
+    padding-inline: 6px;
+    font-size: 10px;
+  }
+
+  .v2-footer > .v2-top-actions > .v2-button.is-primary {
+    max-width: 82px;
+    line-height: 1.05;
+  }
+
+  .v2-footer .v2-segment {
+    min-height: 30px;
+  }
+
+  .v2-backend {
+    display: none;
   }
 }

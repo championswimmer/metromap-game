@@ -740,6 +740,7 @@ function resize(): void {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   renderer.resize(width, height, pixelRatio);
   camera.resize(width, height);
+  camera.fit(MAP_WIDTH * TILE_SIZE, MAP_HEIGHT * TILE_SIZE);
 }
 
 const observer = new ResizeObserver(() => resize());
